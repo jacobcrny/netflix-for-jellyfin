@@ -8,12 +8,12 @@
     "category": "MoviesAndShows",
     "versions": [
       {
-        "version": "1.1.0.0",
-        "changelog": "Release 1.1.0",
+        "version": "1.2.0.0",
+        "changelog": "Release 1.2.0",
         "targetAbi": "10.11.11.0",
-        "sourceUrl": "https://github.com/jacobcrny/netflix-for-jellyfin/releases/download/v1.1.0/netflix-categories_1.1.0.zip",
-        "checksum": "eeca9a48410694650eb0035ea7ed150d",
-        "timestamp": "2026-08-24T17:01:22Z"
+        "sourceUrl": "https://github.com/jacobcrny/netflix-for-jellyfin/releases/download/v1.2.0/netflix-categories_1.2.0.zip",
+        "checksum": "43d1570b2bea259b447b1f950f36afb1",
+        "timestamp": "2026-08-24T17:33:52Z"
       }
     ]
   }
