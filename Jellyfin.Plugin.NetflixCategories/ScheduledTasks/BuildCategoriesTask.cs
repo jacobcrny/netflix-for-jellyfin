@@ -151,16 +151,30 @@ public class BuildCategoriesTask : IScheduledTask
     {
         var key = CategoryImages.GetKeyForCategory(category.Name);
         var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
-
         var imagePath = Path.Combine(directory, key + ".jpg");
+        var bytes = CategoryImages.GetImageBytes(key);
+
+        // Deploy the embedded image to disk, idempotent by content, so a
+        // plugin upgrade replaces whatever file is already on disk.
+        var wroteFile = false;
         if (!File.Exists(imagePath))
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllBytes(imagePath, CategoryImages.GetImageBytes(key));
+            File.WriteAllBytes(imagePath, bytes);
+            wroteFile = true;
+        }
+        else
+        {
+            var existing = File.ReadAllBytes(imagePath);
+            if (!existing.AsSpan().SequenceEqual(bytes))
+            {
+                File.WriteAllBytes(imagePath, bytes);
+                wroteFile = true;
+            }
         }
 
         var current = collection.GetImageInfo(ImageType.Primary, 0);
-        if (current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
+        if (!wroteFile && current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
         {
             return;
         }

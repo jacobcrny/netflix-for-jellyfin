@@ -5,3 +5,6 @@ artifacts/
 .vscode/
 *.user
 TestResults/
+tools/.picked.json
+__pycache__/
+*.pyc

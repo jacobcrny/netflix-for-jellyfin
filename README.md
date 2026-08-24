@@ -18,6 +18,20 @@ The scheduled task **Netflix Categories > Build Netflix Categories** creates/syn
 
 Categories are configurable in the plugin settings page. Rules can filter by item type, genres, tags, age, and community rating.
 
+## Category images
+
+Each collection is given a poster tile. The twelve catalog categories ship
+real photos (free-to-use, fetched from Wikimedia Commons) embedded in the
+plugin. Unknown or custom category names fall back to a generated tile that
+shows the category name.
+
+To refresh the images:
+
+- `tools/fetch_category_images.py` — downloads the real photos into
+  `Jellyfin.Plugin.NetflixCategories/assets/`.
+- `tools/make_category_images.py` — generates any missing tiles (the `default`
+  fallback), without clobbering the fetched photos.
+
 ## Install through Jellyfin's plugin manager
 
 After publishing a release, add this repository URL in Jellyfin:

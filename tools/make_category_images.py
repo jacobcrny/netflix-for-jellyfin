@@ -59,13 +59,13 @@ def soft_glow(img, accent):
     return Image.alpha_composite(img.convert("RGBA"), overlay)
 
 
-def wrap_text(text, font):
+def wrap_text(text, font, max_w):
     words = text.split(" ")
     lines = []
     line = ""
     for w in words:
         trial = (line + " " + w).strip()
-        if font.getlength(trial) > 360:
+        if font.getlength(trial) > max_w and line:
             lines.append(line)
             line = w
         else:
@@ -170,14 +170,24 @@ def render(key, title, top, bottom, accent):
     img = Image.alpha_composite(img, vign)
     d = ImageDraw.Draw(img)
 
-    font_title = ImageFont.truetype(FONT_BOLD, 72)
-    lines = wrap_text(title, font_title)
-    line_height = 88
+    safe_w = 440.0
+    # Shrink the font until the longest single word fits the safe width,
+    # so long names (e.g. "Documentaries") never run off the tile edges.
+    size = 72
+    while size > 28:
+        f = ImageFont.truetype(FONT_BOLD, size)
+        longest = max((f.getlength(w) for w in title.split(" ")), default=0)
+        if longest <= safe_w:
+            break
+        size -= 2
+    font_title = ImageFont.truetype(FONT_BOLD, size)
+    lines = wrap_text(title, font_title, safe_w)
+    line_height = int(size * 1.28)
     total = line_height * len(lines)
     y = HEIGHT - 170 - total
     for line in lines:
         w = d.textlength(line, font=font_title)
-        d.text((WIDTH // 2 - w // 2, y + 4), line, font=font_title, fill=(0, 0, 0, 180))
+        d.text((WIDTH // 2 - w // 2, y + max(3, size // 22)), line, font=font_title, fill=(0, 0, 0, 180))
         d.text((WIDTH // 2 - w // 2, y), line, font=font_title, fill=(255, 255, 255, 255))
         y += line_height
 
@@ -191,8 +201,13 @@ def main():
     out_dir = Path(__file__).resolve().parent.parent / "Jellyfin.Plugin.NetflixCategories" / "assets"
     out_dir.mkdir(parents=True, exist_ok=True)
     for key, (title, top, bottom, accent) in CATEGORIES.items():
-        img = render(key, title, top, bottom, accent)
         path = out_dir / f"{key}.jpg"
+        if path.exists():
+            # Real photos are fetched by fetch_category_images.py; only fill
+            # missing tiles (notably `default`) so we never clobber them.
+            print(f"keep {path.name} (already present)")
+            continue
+        img = render(key, title, top, bottom, accent)
         img.save(path, "JPEG", quality=88)
         print(f"wrote {path}")
 
