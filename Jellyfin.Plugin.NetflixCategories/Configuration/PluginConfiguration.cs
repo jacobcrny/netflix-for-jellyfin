@@ -1,0 +1,71 @@
+using MediaBrowser.Model.Plugins;
+
+namespace Jellyfin.Plugin.NetflixCategories.Configuration;
+
+/// <summary>
+/// Netflix Categories plugin configuration.
+/// </summary>
+public class PluginConfiguration : BasePluginConfiguration
+{
+    /// <summary>
+    /// Gets or sets a value indicating whether existing managed collections are synchronized by removing items that no longer match.
+    /// </summary>
+    public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the maximum number of items in each generated collection.
+    /// </summary>
+    public int MaxItemsPerCategory { get; set; } = 50;
+
+    /// <summary>
+    /// Gets or sets the collection name prefix.
+    /// </summary>
+    public string CollectionPrefix { get; set; } = "Netflix - ";
+
+    /// <summary>
+    /// Gets or sets the configured categories.
+    /// </summary>
+    public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();
+}
+
+/// <summary>
+/// A category definition used to build a Jellyfin collection.
+/// </summary>
+public class CategoryDefinition
+{
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets or sets item type: Movie, Series, or Both.
+    /// </summary>
+    public string ItemType { get; set; } = "Both";
+
+    public string[] Genres { get; set; } = [];
+
+    public string[] Tags { get; set; } = [];
+
+    public int? MaxAgeDays { get; set; }
+
+    public float? MinCommunityRating { get; set; }
+
+    public string SortBy { get; set; } = "PremiereDate";
+
+    public static CategoryDefinition[] GetDefaults()
+    {
+        return
+        [
+            new() { Name = "New Releases", ItemType = "Both", MaxAgeDays = 730, SortBy = "PremiereDate" },
+            new() { Name = "Trending Now", ItemType = "Both", MinCommunityRating = 7.0F, SortBy = "CommunityRating" },
+            new() { Name = "Popular Movies", ItemType = "Movie", MinCommunityRating = 6.5F, SortBy = "CommunityRating" },
+            new() { Name = "Binge-Worthy Shows", ItemType = "Series", MinCommunityRating = 7.0F, SortBy = "CommunityRating" },
+            new() { Name = "Action & Adventure", ItemType = "Both", Genres = ["Action", "Adventure"], SortBy = "CommunityRating" },
+            new() { Name = "Comedies", ItemType = "Both", Genres = ["Comedy"], SortBy = "CommunityRating" },
+            new() { Name = "Dramas", ItemType = "Both", Genres = ["Drama"], SortBy = "CommunityRating" },
+            new() { Name = "Sci-Fi & Fantasy", ItemType = "Both", Genres = ["Science Fiction", "Sci-Fi", "Fantasy"], SortBy = "CommunityRating" },
+            new() { Name = "Horror", ItemType = "Both", Genres = ["Horror"], SortBy = "CommunityRating" },
+            new() { Name = "Romance", ItemType = "Both", Genres = ["Romance"], SortBy = "CommunityRating" },
+            new() { Name = "Documentaries", ItemType = "Both", Genres = ["Documentary"], SortBy = "CommunityRating" },
+            new() { Name = "Family & Kids", ItemType = "Both", Genres = ["Family", "Children"], Tags = ["Kids"], SortBy = "CommunityRating" }
+        ];
+    }
+}

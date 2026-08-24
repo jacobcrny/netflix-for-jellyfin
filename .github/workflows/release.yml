@@ -1,0 +1,88 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Build plugin
+        run: dotnet publish Jellyfin.Plugin.NetflixCategories/Jellyfin.Plugin.NetflixCategories.csproj --configuration Release --output artifacts/publish
+      - name: Package plugin
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          VERSION="${TAG#v}"
+          ZIP="netflix-categories_${VERSION}.zip"
+          mkdir -p artifacts/package
+          cp artifacts/publish/Jellyfin.Plugin.NetflixCategories.dll artifacts/package/
+          (cd artifacts/package && zip -r "../${ZIP}" .)
+          CHECKSUM=$(md5sum "artifacts/${ZIP}" | awk '{print $1}')
+          TIMESTAMP=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "zip=${ZIP}" >> "$GITHUB_OUTPUT"
+          echo "checksum=${CHECKSUM}" >> "$GITHUB_OUTPUT"
+          echo "timestamp=${TIMESTAMP}" >> "$GITHUB_OUTPUT"
+      - name: Update manifest
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import json, os
+          version = os.environ['VERSION']
+          checksum = os.environ['CHECKSUM']
+          timestamp = os.environ['TIMESTAMP']
+          zip_name = os.environ['ZIP']
+          repo = os.environ['GITHUB_REPOSITORY']
+          manifest = [{
+              "guid": "f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656",
+              "name": "Netflix Categories",
+              "description": "Creates and synchronizes Netflix-like Jellyfin collections for movies and shows.",
+              "overview": "Netflix-like category collections for Jellyfin",
+              "owner": "jacobcrny",
+              "category": "MoviesAndShows",
+              "versions": [{
+                  "version": version + ".0" if version.count('.') == 2 else version,
+                  "changelog": "Release " + version,
+                  "targetAbi": "10.11.11.0",
+                  "sourceUrl": f"https://github.com/{repo}/releases/download/v{version}/{zip_name}",
+                  "checksum": checksum,
+                  "timestamp": timestamp
+              }]
+          }]
+          with open('manifest.json', 'w', encoding='utf-8') as f:
+              json.dump(manifest, f, indent=2)
+              f.write('\n')
+          PY
+        env:
+          VERSION: ${{ steps.package.outputs.version }}
+          ZIP: ${{ steps.package.outputs.zip }}
+          CHECKSUM: ${{ steps.package.outputs.checksum }}
+          TIMESTAMP: ${{ steps.package.outputs.timestamp }}
+      - name: Commit manifest
+        run: |
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git fetch origin main || git fetch origin master
+          git checkout main || git checkout master
+          git add manifest.json
+          git commit -m "Update plugin manifest for ${{ github.ref_name }}" || exit 0
+          git push
+      - name: Create GitHub release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/${{ steps.package.outputs.zip }}
+          generate_release_notes: true

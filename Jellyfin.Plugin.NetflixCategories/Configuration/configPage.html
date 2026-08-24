@@ -1,0 +1,80 @@
+<div id="NetflixCategoriesConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+  <div data-role="content">
+    <div class="content-primary">
+      <form id="NetflixCategoriesConfigForm">
+        <div class="sectionTitleContainer flex align-items-center">
+          <h2 class="sectionTitle">Netflix Categories</h2>
+        </div>
+        <p>Create Netflix-like Collections such as New Releases, Trending Now, Comedies, and Binge-Worthy Shows.</p>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="text" id="CollectionPrefix" label="Collection name prefix" />
+          <div class="fieldDescription">Collections will be named with this prefix, for example: Netflix - Trending Now.</div>
+        </div>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="number" min="1" max="500" id="MaxItemsPerCategory" label="Max items per category" />
+        </div>
+
+        <label class="checkboxContainer">
+          <input is="emby-checkbox" type="checkbox" id="RemoveItemsThatNoLongerMatch" />
+          <span>Remove items that no longer match from managed collections</span>
+        </label>
+
+        <div class="inputContainer">
+          <textarea is="emby-textarea" id="CategoriesJson" label="Categories JSON" style="min-height: 280px; font-family: monospace;"></textarea>
+          <div class="fieldDescription">Advanced: edit category rules. ItemType can be Movie, Series, or Both. SortBy can be PremiereDate or CommunityRating.</div>
+        </div>
+
+        <div>
+          <button is="emby-button" type="submit" class="raised button-submit block">
+            <span>Save</span>
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script type="text/javascript">
+    (function () {
+      const pluginId = 'f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656';
+
+      document.querySelector('#NetflixCategoriesConfigPage').addEventListener('pageshow', function () {
+        Dashboard.showLoadingMsg();
+        ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+          document.querySelector('#CollectionPrefix').value = config.CollectionPrefix || 'Netflix - ';
+          document.querySelector('#MaxItemsPerCategory').value = config.MaxItemsPerCategory || 50;
+          document.querySelector('#RemoveItemsThatNoLongerMatch').checked = config.RemoveItemsThatNoLongerMatch !== false;
+          document.querySelector('#CategoriesJson').value = JSON.stringify(config.Categories || [], null, 2);
+          Dashboard.hideLoadingMsg();
+        });
+      });
+
+      document.querySelector('#NetflixCategoriesConfigForm').addEventListener('submit', function (event) {
+        event.preventDefault();
+        Dashboard.showLoadingMsg();
+
+        let categories;
+        try {
+          categories = JSON.parse(document.querySelector('#CategoriesJson').value || '[]');
+        } catch (error) {
+          Dashboard.hideLoadingMsg();
+          Dashboard.alert('Categories JSON is invalid: ' + error.message);
+          return false;
+        }
+
+        ApiClient.getPluginConfiguration(pluginId).then(function (config) {
+          config.CollectionPrefix = document.querySelector('#CollectionPrefix').value;
+          config.MaxItemsPerCategory = parseInt(document.querySelector('#MaxItemsPerCategory').value, 10) || 50;
+          config.RemoveItemsThatNoLongerMatch = document.querySelector('#RemoveItemsThatNoLongerMatch').checked;
+          config.Categories = categories;
+
+          ApiClient.updatePluginConfiguration(pluginId, config).then(function () {
+            Dashboard.processPluginConfigurationUpdateResult();
+          });
+        });
+
+        return false;
+      });
+    })();
+  </script>
+</div>

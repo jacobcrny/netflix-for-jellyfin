@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656",
+    "name": "Netflix Categories",
+    "description": "Creates and synchronizes Netflix-like Jellyfin collections for movies and shows.",
+    "overview": "Netflix-like category collections for Jellyfin",
+    "owner": "jacobcrny",
+    "category": "MoviesAndShows",
+    "versions": []
+  }
+]

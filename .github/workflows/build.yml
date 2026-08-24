@@ -1,0 +1,19 @@
+name: Build
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+      - name: Restore
+        run: dotnet restore Jellyfin.Plugin.NetflixCategories.sln
+      - name: Build
+        run: dotnet build Jellyfin.Plugin.NetflixCategories.sln --configuration Release --no-restore
