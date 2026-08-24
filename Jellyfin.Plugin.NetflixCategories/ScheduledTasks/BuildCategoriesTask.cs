@@ -1,10 +1,13 @@
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.NetflixCategories.Configuration;
+using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 
@@ -15,15 +18,21 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
+    private readonly IItemRepository _itemRepository;
+    private readonly IApplicationPaths _applicationPaths;
     private readonly ICollectionManager _collectionManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<BuildCategoriesTask> _logger;
 
     public BuildCategoriesTask(
+        IItemRepository itemRepository,
+        IApplicationPaths applicationPaths,
         ICollectionManager collectionManager,
         ILibraryManager libraryManager,
         ILogger<BuildCategoriesTask> logger)
     {
+        _itemRepository = itemRepository;
+        _applicationPaths = applicationPaths;
         _collectionManager = collectionManager;
         _libraryManager = libraryManager;
         _logger = logger;
@@ -94,6 +103,8 @@ public class BuildCategoriesTask : IScheduledTask
                 await SynchronizeCollectionAsync(collection, matches, configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
             }
 
+            EnsureCollectionImage(collection, category);
+
             progress.Report(((index + 1) / (double)categories.Length) * 100D);
         }
 
@@ -134,6 +145,36 @@ public class BuildCategoriesTask : IScheduledTask
         }
 
         _logger.LogInformation("Synchronized collection {CollectionName}: {AddedCount} added", collection.Name, idsToAdd.Count);
+    }
+
+    private void EnsureCollectionImage(BoxSet collection, CategoryDefinition category)
+    {
+        var key = CategoryImages.GetKeyForCategory(category.Name);
+        var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
+
+        var imagePath = Path.Combine(directory, key + ".jpg");
+        if (!File.Exists(imagePath))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(imagePath, CategoryImages.GetImageBytes(key));
+        }
+
+        var current = collection.GetImageInfo(ImageType.Primary, 0);
+        if (current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        collection.SetImage(new ItemImageInfo
+        {
+            Path = imagePath,
+            Type = ImageType.Primary,
+            Width = CategoryImages.Width,
+            Height = CategoryImages.Height,
+            DateModified = DateTime.UtcNow
+        }, 0);
+
+        _itemRepository.SaveImages(collection);
     }
 
     private static IEnumerable<BaseItem> SelectMatches(IEnumerable<BaseItem> items, CategoryDefinition category)
