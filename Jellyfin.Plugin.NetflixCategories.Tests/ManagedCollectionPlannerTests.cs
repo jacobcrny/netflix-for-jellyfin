@@ -1,0 +1,348 @@
+using Jellyfin.Plugin.NetflixCategories.Engine;
+
+namespace Jellyfin.Plugin.NetflixCategories.Tests;
+
+/// <summary>
+/// External-behaviour tests for the lifecycle planning seam: registry + configured
+/// Categories + existing collections + Seed plans in, one five-outcome plan out.
+/// Covers all five outcomes (keep, delete, rename-adopt, adopt, create), the
+/// 1.2.1 migration rules (exact-name adopt, legacy rename-adopt, create fresh),
+/// the frozen Disabled Category semantics, registry-only ownership, and the
+/// hand-made collection safety guarantees. Pure snapshots only — no Jellyfin
+/// types or mocks are involved.
+/// </summary>
+public class ManagedCollectionPlannerTests
+{
+    private static CategorySnapshot Category(string name, bool enabled = true) => new(name, enabled);
+
+    private static CollectionSnapshot Collection(string name, Guid? id = null) => new(id ?? Guid.NewGuid(), name);
+
+    private static CollectionSource CategorySource(string name) => new(CollectionSourceKind.Category, name);
+
+    private static CollectionSource SeedSource(string title, Guid seedId) => new(CollectionSourceKind.Seed, title, seedId);
+
+    private static ProvenanceRegistry Registry(params (Guid CollectionId, CollectionSource Source)[] entries) =>
+        new(entries.ToDictionary(entry => entry.CollectionId, entry => entry.Source));
+
+    private static RecommendationCollectionPlan SeedPlan(string seedTitle, Guid? seedId = null)
+    {
+        var id = seedId ?? Guid.NewGuid();
+        return new RecommendationCollectionPlan(id, seedTitle, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), $"Because You Watched {seedTitle}", []);
+    }
+
+    private static IReadOnlyList<ManagedCollectionPlan> Plan(
+        ProvenanceRegistry registry,
+        CategorySnapshot[] categories,
+        CollectionSnapshot[] collections,
+        RecommendationCollectionPlan[]? seeds = null,
+        bool recommendationsEnabled = true) =>
+        ManagedCollectionPlanner.Plan(registry, categories, collections, seeds ?? [], recommendationsEnabled);
+
+    // ---- Keep ----
+
+    [Fact]
+    public void Plan_KeepsARegisteredCategoryWhoseCollectionExists()
+    {
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Horror")], [collection]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(collection.Id, plan.CollectionId);
+        Assert.Equal("Horror", plan.CollectionName);
+        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+        Assert.Equal("Horror", plan.Source.Name);
+    }
+
+    [Fact]
+    public void Plan_KeepsADisabledCategorysCollectionFrozen()
+    {
+        // A Disabled Category is frozen: its registered collection is kept, never
+        // cleaned up.
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Horror", enabled: false)], [collection]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(collection.Id, plan.CollectionId);
+    }
+
+    [Fact]
+    public void Plan_KeepsARegisteredSeedStillInCurrentPlan()
+    {
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+        var seedPlan = SeedPlan("Severance", seedId);
+
+        var plan = Plan(registry, [], [collection], [seedPlan]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(collection.Id, plan.CollectionId);
+        Assert.Equal(CollectionSourceKind.Seed, plan.Source.Kind);
+        Assert.Equal(seedId, plan.Source.SeedId);
+    }
+
+    [Fact]
+    public void Plan_LeavesRegisteredSeedsEntirelyAloneWhenRecommendationsAreDisabled()
+    {
+        // Feature off: Seed sources are out of scope — no keep, no delete, no create.
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+
+        var plan = Plan(registry, [], [collection], [SeedPlan("Severance", seedId)], recommendationsEnabled: false);
+
+        Assert.Empty(plan);
+    }
+
+    // ---- Delete ----
+
+    [Fact]
+    public void Plan_DeletesARegisteredCollectionWhoseCategoryWasRemoved()
+    {
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("New Releases")], [collection]);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(collection.Id, delete.CollectionId);
+        Assert.Equal("Horror", delete.Source.Name);
+    }
+
+    [Fact]
+    public void Plan_DeletesARegisteredCollectionEvenWhenTheCategoryRemovalLeftTheCollectionGone()
+    {
+        // The collection is already gone; the Delete outcome still surfaces so the
+        // registry entry can be dropped (ticket #11 executes the cleanup).
+        var collectionId = Guid.NewGuid();
+        var registry = Registry((collectionId, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("New Releases")], []);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(collectionId, delete.CollectionId);
+    }
+
+    [Fact]
+    public void Plan_DeletesARegisteredSeedThatAgedOutOfTheCurrentPlan()
+    {
+        var agedOutSeedId = Guid.NewGuid();
+        var currentSeedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", agedOutSeedId)));
+
+        var plan = Plan(registry, [], [collection], [SeedPlan("Silo", currentSeedId)]);
+
+        var delete = Assert.Single(plan, plan => plan.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(collection.Id, delete.CollectionId);
+        Assert.Equal(agedOutSeedId, delete.Source.SeedId);
+    }
+
+    [Fact]
+    public void Plan_NeverDeletesSeedsWhenRecommendationsAreDisabled()
+    {
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+
+        var plan = Plan(registry, [], [collection], [], recommendationsEnabled: false);
+
+        Assert.Empty(plan);
+    }
+
+    // ---- RenameAdopt (first-run migration) ----
+
+    [Fact]
+    public void Plan_RenameAdoptsALegacyPrefixedCollectionOnTheFirstRun()
+    {
+        var legacy = Collection("Netflix - Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [legacy]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.RenameAdopt, plan.Outcome);
+        Assert.Equal(legacy.Id, plan.CollectionId);
+        Assert.Equal("Horror", plan.CollectionName);
+        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+        Assert.Equal("Horror", plan.Source.Name);
+    }
+
+    [Fact]
+    public void Plan_DoesNotRenameAdoptOnceTheRegistryExists()
+    {
+        // After the migration window (registry non-empty), a leftover prefixed
+        // collection looks hand-made: never renamed, never adopted, untouched.
+        var registered = Collection("Dramas");
+        var registry = Registry((registered.Id, CategorySource("Dramas")));
+        var legacy = Collection("Netflix - Horror");
+
+        var plan = Plan(registry, [Category("Dramas"), Category("Horror")], [registered, legacy]);
+
+        Assert.DoesNotContain(plan, item => item.CollectionId == legacy.Id);
+        var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
+        Assert.Equal(ManagedCollectionOutcome.Create, horror.Outcome);
+    }
+
+    // ---- Adopt (first-run migration) ----
+
+    [Fact]
+    public void Plan_AdoptsAnExactNameCollectionOnTheFirstRun()
+    {
+        var exact = Collection("Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [exact]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Adopt, plan.Outcome);
+        Assert.Equal(exact.Id, plan.CollectionId);
+        Assert.Equal("Horror", plan.CollectionName);
+        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+    }
+
+    [Fact]
+    public void Plan_PrefersTheExactNameOverTheLegacyPrefixedCollection()
+    {
+        var exact = Collection("Horror");
+        var legacy = Collection("Netflix - Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [legacy, exact]);
+
+        var adopt = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Adopt);
+        Assert.Equal(exact.Id, adopt.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == legacy.Id);
+    }
+
+    [Fact]
+    public void Plan_ReMigratesIdempotentlyWhenTheRegistryWasLost()
+    {
+        // A lost registry loads as empty: the first-run rules apply again. A
+        // collection already renamed by an earlier partial run is adopt-by-exact-
+        // name, never renamed a second time.
+        var alreadyRenamed = Collection("Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [alreadyRenamed]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Adopt, plan.Outcome);
+        Assert.Equal(alreadyRenamed.Id, plan.CollectionId);
+    }
+
+    // ---- Create ----
+
+    [Fact]
+    public void Plan_CreatesAFreshCollectionWhenNoneExists()
+    {
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], []).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
+        Assert.Null(plan.CollectionId);
+        Assert.Equal("Horror", plan.CollectionName);
+        Assert.Equal(CategorySource("Horror"), plan.Source);
+    }
+
+    [Fact]
+    public void Plan_CreatesAFreshCollectionWhenTheRegisteredCollectionIsGone()
+    {
+        var registry = Registry((Guid.NewGuid(), CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Horror")], []).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
+        Assert.Null(plan.CollectionId);
+    }
+
+    [Fact]
+    public void Plan_CreatesRecommendationCollectionsForUnregisteredSeeds()
+    {
+        var seedId = Guid.NewGuid();
+        var seedPlan = SeedPlan("Severance", seedId);
+
+        var plan = Plan(ProvenanceRegistry.Empty, [], [], [seedPlan]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
+        Assert.Null(plan.CollectionId);
+        Assert.Equal("Because You Watched Severance", plan.CollectionName);
+        Assert.Equal(SeedSource("Severance", seedId), plan.Source);
+    }
+
+    [Fact]
+    public void Plan_NeverAdoptsOrRenamesRecommendationCollections()
+    {
+        // Recommendation Collections have no 1.2.1 legacy: even on the first run,
+        // an unregistered collection named like a Seed's collection is hand-made.
+        var seedPlan = SeedPlan("Severance");
+        var handMade = Collection("Because You Watched Severance");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [], [handMade], [seedPlan]);
+
+        var create = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Create);
+        Assert.Null(create.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+    }
+
+    // ---- Hand-made collection safety ----
+
+    [Fact]
+    public void Plan_NeverTouchesHandMadeCollectionsOnTheFirstRun()
+    {
+        // A collection that matches neither migration rule is hand-made: never
+        // adopted, renamed, or planned at all.
+        var handMade = Collection("Family Movie Night");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [handMade]);
+
+        Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+        var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
+        Assert.Equal(ManagedCollectionOutcome.Create, horror.Outcome);
+    }
+
+    [Fact]
+    public void Plan_NeverAdoptsAnUnregisteredExactNameCollectionAfterTheMigrationWindow()
+    {
+        // After migration, an unregistered collection stays untouched even when
+        // its name matches a Category: the registry is the only ownership path.
+        var registered = Collection("Dramas");
+        var registry = Registry((registered.Id, CategorySource("Dramas")));
+        var handMade = Collection("Horror");
+
+        var plan = Plan(registry, [Category("Dramas"), Category("Horror")], [registered, handMade]);
+
+        Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+        var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
+        Assert.Equal(ManagedCollectionOutcome.Create, horror.Outcome);
+    }
+
+    // ---- Ordering and claiming ----
+
+    [Fact]
+    public void Plan_ListsCategoryPlansInConfigurationOrder()
+    {
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror"), Category("Dramas"), Category("Comedies")], []);
+
+        Assert.Equal(["Horror", "Dramas", "Comedies"], plan.Select(item => item.Source.Name));
+        Assert.All(plan, item => Assert.Equal(ManagedCollectionOutcome.Create, item.Outcome));
+    }
+
+    [Fact]
+    public void Plan_SkipsUnnamedCategories()
+    {
+        var plan = Plan(ProvenanceRegistry.Empty, [Category(""), Category("  "), Category("Horror")], []);
+
+        var horror = Assert.Single(plan);
+        Assert.Equal("Horror", horror.Source.Name);
+    }
+
+    [Fact]
+    public void Plan_ClaimsEachCollectionOnceEvenWhenCategoriesShareAName()
+    {
+        var existing = Collection("Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror"), Category("Horror")], [existing]);
+
+        var adopt = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Adopt);
+        Assert.Equal(existing.Id, adopt.CollectionId);
+        Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Create);
+        Assert.Equal(2, plan.Count);
+    }
+}

@@ -1,0 +1,43 @@
+namespace Jellyfin.Plugin.NetflixCategories.Engine;
+
+/// <summary>
+/// The lifecycle outcome the <see cref="ManagedCollectionPlanner"/> assigns to one
+/// managed collection for a run.
+/// </summary>
+public enum ManagedCollectionOutcome
+{
+    /// <summary>
+    /// Registered, and its source still exists: keep the collection as-is. The
+    /// adapter syncs membership when the source is active (an enabled Category, or
+    /// a Seed present in the current plan); a Disabled Category's collection stays
+    /// frozen — kept, never synced, never cleaned up.
+    /// </summary>
+    Keep,
+
+    /// <summary>
+    /// Registered, but its source is gone (the Category was removed from
+    /// configuration, or the Seed aged out of the plan): an Orphaned Collection.
+    /// Planning only — deleting the collection and dropping the registry entry is
+    /// ticket #11's job; the adapter must not delete anything yet.
+    /// </summary>
+    Delete,
+
+    /// <summary>
+    /// First-run migration: an unregistered collection named "Netflix - {Category}"
+    /// is renamed to "{Category}" (membership and manual tweaks preserved), then
+    /// adopted and registered.
+    /// </summary>
+    RenameAdopt,
+
+    /// <summary>
+    /// First-run migration: an unregistered collection named exactly "{Category}"
+    /// is adopted and registered as-is.
+    /// </summary>
+    Adopt,
+
+    /// <summary>
+    /// No collection exists for the source (or the registered collection is gone):
+    /// create a fresh collection and register it.
+    /// </summary>
+    Create,
+}

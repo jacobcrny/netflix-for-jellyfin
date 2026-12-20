@@ -1,0 +1,204 @@
+namespace Jellyfin.Plugin.NetflixCategories.Engine;
+
+/// <summary>
+/// Pure lifecycle planner over the <see cref="ProvenanceRegistry"/>: given the
+/// registry, the configured Categories, the existing collections, and the current
+/// Seed plans, it assigns every managed collection one of five outcomes —
+/// <see cref="ManagedCollectionOutcome.Keep"/>, <see cref="ManagedCollectionOutcome.Delete"/>,
+/// <see cref="ManagedCollectionOutcome.RenameAdopt"/>, <see cref="ManagedCollectionOutcome.Adopt"/>,
+/// or <see cref="ManagedCollectionOutcome.Create"/>. Its signatures contain no
+/// Jellyfin types.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The registry is the only ownership mechanism. Unregistered collections are
+/// hand-made: they are never adopted, renamed, or touched — except during the
+/// first-run migration window (an empty registry, which is also what a missing or
+/// corrupt state file loads as), where the legacy migration rule applies: a
+/// collection named exactly "{Category}" is adopted; else one named
+/// "Netflix - {Category}" is renamed to drop the prefix, then adopted; else a
+/// fresh collection is created. The migration rules are idempotent, so a lost
+/// registry re-migrates safely.
+/// </para>
+/// <para>
+/// Frozen semantics are honored: a Disabled Category's collection is Keep — never
+/// a cleanup candidate. Only removed Categories and (when Recommendation
+/// Collections are enabled) Seeds aged out of the current plan produce Delete.
+/// Delete is planning only: the adapter logs it and deletes nothing (ticket #11).
+/// </para>
+/// <para>
+/// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
+/// renamed — only kept, created, or deleted. When the feature is disabled, Seed
+/// sources are out of scope entirely: registered Recommendation Collections are
+/// left untouched (no Keep, Delete, or Create plans for them).
+/// </para>
+/// </remarks>
+public static class ManagedCollectionPlanner
+{
+    /// <summary>
+    /// The 1.2.1-era collection name prefix ("Netflix - ") used by the first-run
+    /// migration rule. New collections are never prefixed.
+    /// </summary>
+    public const string LegacyCollectionPrefix = "Netflix - ";
+
+    /// <summary>
+    /// Plans the lifecycle of every managed collection for one run.
+    /// </summary>
+    /// <param name="registry">The provenance registry; an empty registry opens the first-run migration window.</param>
+    /// <param name="categories">Snapshots of the configured Categories, in configuration order.</param>
+    /// <param name="existingCollections">Snapshots of the collections that currently exist in the library.</param>
+    /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state).</param>
+    /// <param name="recommendationsEnabled">Whether Recommendation Collections are enabled; when false, Seed sources are out of scope.</param>
+    /// <returns>One plan per managed collection: Categories in configuration order, then Seed plans, then orphaned-collection deletions.</returns>
+    public static IReadOnlyList<ManagedCollectionPlan> Plan(
+        ProvenanceRegistry registry,
+        IReadOnlyList<CategorySnapshot> categories,
+        IReadOnlyCollection<CollectionSnapshot> existingCollections,
+        IReadOnlyList<RecommendationCollectionPlan> seedPlans,
+        bool recommendationsEnabled)
+    {
+        var plans = new List<ManagedCollectionPlan>();
+        var claimed = new HashSet<Guid>();
+        var isFirstRun = registry.IsEmpty;
+
+        // Phase 1: Categories, in configuration order.
+        foreach (var category in categories)
+        {
+            if (string.IsNullOrWhiteSpace(category.Name))
+            {
+                continue;
+            }
+
+            var name = category.Name.Trim();
+            var source = new CollectionSource(CollectionSourceKind.Category, name);
+
+            var registered = FindRegisteredCategory(registry, existingCollections, claimed, name);
+            if (registered is not null)
+            {
+                // Registered and its collection exists: keep. This covers Disabled
+                // Categories too — frozen, never a cleanup candidate.
+                claimed.Add(registered.Id);
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source));
+                continue;
+            }
+
+            if (isFirstRun)
+            {
+                // First-run migration: adopt an exact-name collection, else rename-
+                // adopt the legacy prefixed one. Hand-made collections that match
+                // neither rule are never touched.
+                var exact = existingCollections.FirstOrDefault(collection =>
+                    !claimed.Contains(collection.Id)
+                    && string.Equals(collection.Name, name, StringComparison.OrdinalIgnoreCase));
+                if (exact is not null)
+                {
+                    claimed.Add(exact.Id);
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Adopt, exact.Id, source.CollectionName, source));
+                    continue;
+                }
+
+                var legacyName = LegacyCollectionPrefix + name;
+                var legacy = existingCollections.FirstOrDefault(collection =>
+                    !claimed.Contains(collection.Id)
+                    && string.Equals(collection.Name, legacyName, StringComparison.OrdinalIgnoreCase));
+                if (legacy is not null)
+                {
+                    claimed.Add(legacy.Id);
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.RenameAdopt, legacy.Id, source.CollectionName, source));
+                    continue;
+                }
+            }
+
+            // No collection to adopt (or the registered one is gone): create fresh.
+            plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source));
+        }
+
+        if (recommendationsEnabled)
+        {
+            // Phase 2: Recommendation Collections for the current Seeds. Never
+            // adopted or renamed — no 1.2.1 legacy exists for them.
+            foreach (var seedPlan in seedPlans)
+            {
+                var source = new CollectionSource(CollectionSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId);
+                var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
+                if (registered is not null)
+                {
+                    claimed.Add(registered.Id);
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source));
+                    continue;
+                }
+
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, seedPlan.CollectionName, source));
+            }
+
+            // Phase 3a: registered Recommendation Collections whose Seed is no
+            // longer in the plan have aged out: Orphaned Collections.
+            foreach (var (collectionId, source) in registry.Entries)
+            {
+                if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Seed)
+                {
+                    continue;
+                }
+
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Delete, collectionId, source.CollectionName, source));
+            }
+        }
+
+        // Phase 3b: registered Category Collections whose Category no longer exists
+        // in configuration are Orphaned Collections. A Disabled Category still
+        // exists, so its collection is never a cleanup candidate.
+        foreach (var (collectionId, source) in registry.Entries)
+        {
+            if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Category)
+            {
+                continue;
+            }
+
+            if (CategoryEligibility.IsCleanupCandidate(categories, source.Name))
+            {
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Delete, collectionId, source.CollectionName, source));
+            }
+        }
+
+        return plans;
+    }
+
+    /// <summary>
+    /// Finds the registered Category source for a Category name, preferring an
+    /// entry whose collection still exists (a stale entry — registered, collection
+    /// gone — yields no match, so the planner plans a fresh Create and the stale
+    /// entry is pruned). Entries already claimed by another plan are skipped.
+    /// </summary>
+    private static CollectionSnapshot? FindRegisteredCategory(
+        ProvenanceRegistry registry,
+        IReadOnlyCollection<CollectionSnapshot> existingCollections,
+        HashSet<Guid> claimed,
+        string categoryName)
+    {
+        return registry.Entries
+            .Where(entry => !claimed.Contains(entry.Key)
+                && entry.Value.Kind == CollectionSourceKind.Category
+                && string.Equals(entry.Value.Name, categoryName, StringComparison.OrdinalIgnoreCase))
+            .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
+            .FirstOrDefault(collection => collection is not null);
+    }
+
+    /// <summary>
+    /// Finds the registered Recommendation Collection for a Seed, preferring an
+    /// entry whose collection still exists. Entries already claimed by another
+    /// plan are skipped.
+    /// </summary>
+    private static CollectionSnapshot? FindRegisteredSeed(
+        ProvenanceRegistry registry,
+        IReadOnlyCollection<CollectionSnapshot> existingCollections,
+        HashSet<Guid> claimed,
+        Guid seedId)
+    {
+        return registry.Entries
+            .Where(entry => !claimed.Contains(entry.Key)
+                && entry.Value.Kind == CollectionSourceKind.Seed
+                && entry.Value.SeedId == seedId)
+            .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
+            .FirstOrDefault(collection => collection is not null);
+    }
+}
