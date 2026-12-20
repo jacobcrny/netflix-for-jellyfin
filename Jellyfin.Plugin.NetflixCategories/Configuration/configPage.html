@@ -37,6 +37,11 @@
         </div>
 
         <div class="inputContainer">
+          <input is="emby-input" type="password" id="TmdbApiKey" label="TMDB API key" />
+          <div class="fieldDescription">Optional. A TMDB API key lets Recommendation Collections fetch posters from The Movie Database when their Seed's poster cannot be resolved locally. When empty, the plugin falls back to Fanart.tv (using the installed Fanart plugin's key, when present) and then to the default tile. The key stays on this server and is never logged.</div>
+        </div>
+
+        <div class="inputContainer">
           <div id="CategoryEnabledToggles"></div>
           <div class="fieldDescription">Enable or disable Categories. A Disabled Category stays frozen: its Managed Collection is not synchronized and not cleaned up until the Category is re-enabled.</div>
         </div>
@@ -107,6 +112,7 @@
           document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
           document.querySelector('#RecommendationSeedCount').value = config.RecommendationSeedCount || 5;
           document.querySelector('#RecommendationLookbackDays').value = config.RecommendationLookbackDays || 30;
+          document.querySelector('#TmdbApiKey').value = config.TmdbApiKey || '';
           document.querySelector('#CategoriesJson').value = JSON.stringify(config.Categories || [], null, 2);
           renderCategoryToggles(config.Categories || []);
           Dashboard.hideLoadingMsg();
@@ -145,6 +151,7 @@
           config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;
           config.RecommendationSeedCount = parseInt(document.querySelector('#RecommendationSeedCount').value, 10) || 5;
           config.RecommendationLookbackDays = parseInt(document.querySelector('#RecommendationLookbackDays').value, 10) || 30;
+          config.TmdbApiKey = document.querySelector('#TmdbApiKey').value.trim();
           config.Categories = categories;
 
           ApiClient.updatePluginConfiguration(pluginId, config).then(function () {

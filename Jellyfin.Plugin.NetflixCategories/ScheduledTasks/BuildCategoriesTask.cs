@@ -2,6 +2,7 @@ using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.NetflixCategories.Configuration;
 using Jellyfin.Plugin.NetflixCategories.Engine;
+using Jellyfin.Plugin.NetflixCategories.ExternalPosters;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -236,14 +237,15 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
         // Category collections carry their category tile; Recommendation
         // Collections (Seed sources) carry their Seed's poster, falling back
-        // to the default tile when the Seed's poster is unresolvable.
+        // through TMDB and Fanart.tv to the default tile when no poster
+        // resolves.
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
             await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            await EnsureSeedPosterImageAsync(collection, managed.Source.SeedId, cancellationToken).ConfigureAwait(false);
+            await EnsureSeedPosterImageAsync(collection, managed.Source, context.Configuration, cancellationToken).ConfigureAwait(false);
         }
 
         return registry.With(collection.Id, managed.Source);
@@ -252,7 +254,10 @@ public class BuildCategoriesTask : IScheduledTask
     /// <summary>
     /// Keep: re-records the registration, synchronizing membership only while the
     /// source is active — an enabled Category, or a Seed present in the current
-    /// plan. A Disabled Category's Managed Collection stays frozen.
+    /// plan. A Disabled Category's Managed Collection stays frozen and untouched;
+    /// a Recommendation Collection whose Seed item was deleted from the library
+    /// stays frozen too — never synchronized — but its poster is still resolved
+    /// through the external fallback chain.
     /// </summary>
     private async Task<ProvenanceRegistry> ApplyKeepAsync(
         ManagedCollectionPlan managed,
@@ -277,23 +282,36 @@ public class BuildCategoriesTask : IScheduledTask
         var memberIds = ResolveMemberIds(managed, context, category);
         if (memberIds is null)
         {
-            // Defensive: the gate above resolved the Category, and a Keep plan is
-            // only emitted for a Seed that is still in the current plan, so the
-            // membership resolves for either source kind.
+            // A Seed source whose membership no longer resolves is a frozen
+            // collection: the planner only emits this Keep when the Seed item is
+            // absent from the library (deleted), so there are no members left to
+            // recompute from — mirroring the Disabled-Category freeze. The poster
+            // is still resolved (the registry carries the Seed's provider id),
+            // and the registration is re-recorded.
+            if (managed.Source.Kind == CollectionSourceKind.Seed)
+            {
+                _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} is gone from the library; keeping the collection frozen", collection.Name, managed.Source.SeedId);
+                await EnsureSeedPosterImageAsync(collection, managed.Source, context.Configuration, cancellationToken).ConfigureAwait(false);
+                return registry.With(collection.Id, managed.Source);
+            }
+
+            // Defensive: the gate above resolved the Category, so a Category
+            // source always resolves its membership here.
             return registry;
         }
 
         await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
         // Category collections carry their category tile; Recommendation
         // Collections (Seed sources) carry their Seed's poster, falling back
-        // to the default tile when the Seed's poster is unresolvable.
+        // through TMDB and Fanart.tv to the default tile when no poster
+        // resolves.
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
             await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category!.Name), cancellationToken).ConfigureAwait(false);
         }
         else
         {
-            await EnsureSeedPosterImageAsync(collection, managed.Source.SeedId, cancellationToken).ConfigureAwait(false);
+            await EnsureSeedPosterImageAsync(collection, managed.Source, context.Configuration, cancellationToken).ConfigureAwait(false);
         }
 
         return registry.With(collection.Id, managed.Source);
@@ -482,65 +500,124 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Applies a Recommendation Collection's poster: the Primary image of its
-    /// Seed, materialized under the plugin data directory with the same
-    /// idempotent content-compare discipline as the category tiles — re-copied
-    /// when the Seed's poster changed on disk, untouched when nothing changed.
-    /// Falls back to the default tile when the Seed item is missing, its
-    /// Primary image does not resolve, or the image points at no file on disk,
-    /// so every collection stays visually present — never broken.
+    /// Applies a Recommendation Collection's poster, trying sources in order
+    /// until one resolves:
+    /// <list type="number">
+    /// <item>the Seed's own Primary image, when the Seed item is still in the
+    /// library and its poster resolves to a local file;</item>
+    /// <item>TMDB, gated on the optional <c>TmdbApiKey</c> configuration — an
+    /// exact provider-id lookup, else a title+year search;</item>
+    /// <item>Fanart.tv, keyed by the installed Fanart plugin's own personal API
+    /// key (auto-read, best-effort) — looked up by the Seed's provider id;</item>
+    /// <item>the default tile, the last resort.</item>
+    /// </list>
+    /// Every source materializes into the same <c>seed-{SeedId}.jpg</c> file
+    /// with the same idempotent content-compare discipline as the category
+    /// tiles, so steady-state runs do no work and a local Seed poster that
+    /// appears later wins over an external one.
     /// </summary>
-    private async Task EnsureSeedPosterImageAsync(BoxSet collection, Guid? seedId, CancellationToken cancellationToken)
+    private async Task EnsureSeedPosterImageAsync(BoxSet collection, CollectionSource source, PluginConfiguration configuration, CancellationToken cancellationToken)
     {
-        // Resolve the Seed's Primary image to a file that exists on disk: the
-        // Seed item must still be in the library, and a remote-only or missing
-        // image does not resolve.
-        ItemImageInfo? seedImage = null;
-        if (seedId is { } id)
-        {
-            var seed = _libraryManager.GetItemById(id);
-            if (seed is null)
-            {
-                _logger.LogDebug("Seed {SeedId} no longer exists in the library", id);
-            }
-            else
-            {
-                var imageInfo = seed.GetImageInfo(ImageType.Primary, 0);
-                if (imageInfo is not null && !string.IsNullOrWhiteSpace(imageInfo.Path) && File.Exists(imageInfo.Path))
-                {
-                    seedImage = imageInfo;
-                }
-                else
-                {
-                    _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", id, imageInfo?.Path ?? "none");
-                }
-            }
-        }
+        var imagePath = Path.Combine(Path.Combine(_applicationPaths.DataPath, "netflix-categories"), "seed-" + source.SeedId + ".jpg");
 
-        if (seedImage is null)
+        // 1. The Seed's own poster, when it resolves to a local file.
+        var seedImage = ResolveSeedImage(source.SeedId);
+        if (seedImage is not null)
         {
-            _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} has no usable poster; applying the default tile", collection.Name, seedId);
-            await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+            await MaterializePosterAsync(collection, imagePath, File.ReadAllBytes(seedImage.Path), seedImage.Width, seedImage.Height, "Seed", cancellationToken).ConfigureAwait(false);
             return;
         }
 
-        var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
-        var imagePath = Path.Combine(directory, "seed-" + seedId + ".jpg");
+        // 2. TMDB, gated on the configured key: no key, no calls.
+        if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey))
+        {
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from TMDB", collection.Name);
+            var tmdbBytes = await TmdbPosterClient.FindPosterAsync(source.ProviderId, source.Name, configuration.TmdbApiKey, cancellationToken).ConfigureAwait(false);
+            if (tmdbBytes is not null)
+            {
+                await MaterializePosterAsync(collection, imagePath, tmdbBytes, TmdbPosterClient.PosterWidth, TmdbPosterClient.PosterHeight, "TMDB", cancellationToken).ConfigureAwait(false);
+                return;
+            }
 
-        // Materialize the Seed's poster into the plugin data directory,
-        // idempotent by content: re-copy only when the source bytes differ
-        // from the copy already on disk, so steady-state runs do no work.
-        var sourceBytes = File.ReadAllBytes(seedImage.Path);
+            _logger.LogDebug("TMDB resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+        }
+
+        // 3. Fanart.tv, keyed by the installed Fanart plugin's own personal API
+        // key: absent, unreadable, or empty, the source is skipped.
+        var fanartKey = FanartPosterClient.ResolvePersonalApiKey(Path.Combine(_applicationPaths.DataPath, "plugins", "configurations"), _logger);
+        if (fanartKey is not null)
+        {
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from Fanart.tv", collection.Name);
+            var fanartBytes = await FanartPosterClient.FindPosterAsync(source.ProviderId, fanartKey, _logger, cancellationToken).ConfigureAwait(false);
+            if (fanartBytes is not null)
+            {
+                // The Fanart API response carries no image dimensions; the
+                // collection's Primary image is refreshed on the next library
+                // scan, so 0x0 is the honest placeholder.
+                await MaterializePosterAsync(collection, imagePath, fanartBytes, 0, 0, "Fanart.tv", cancellationToken).ConfigureAwait(false);
+                return;
+            }
+
+            _logger.LogDebug("Fanart.tv resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+        }
+
+        // 4. Last resort: the default tile, so every collection stays visually
+        // present — never broken.
+        _logger.LogInformation("Recommendation Collection {CollectionName}: no poster could be resolved (Seed {SeedId}); applying the default tile", collection.Name, source.SeedId);
+        await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Resolves a Seed's Primary image to a local file that exists on disk: the
+    /// Seed item must still be in the library, and a remote-only or missing
+    /// image does not resolve. Null when the Seed is gone or its poster is not
+    /// locally usable.
+    /// </summary>
+    private ItemImageInfo? ResolveSeedImage(Guid? seedId)
+    {
+        if (seedId is not { } id)
+        {
+            return null;
+        }
+
+        var seed = _libraryManager.GetItemById(id);
+        if (seed is null)
+        {
+            _logger.LogDebug("Seed {SeedId} no longer exists in the library", id);
+            return null;
+        }
+
+        var imageInfo = seed.GetImageInfo(ImageType.Primary, 0);
+        if (imageInfo is not null && !string.IsNullOrWhiteSpace(imageInfo.Path) && File.Exists(imageInfo.Path))
+        {
+            return imageInfo;
+        }
+
+        _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", id, imageInfo?.Path ?? "none");
+        return null;
+    }
+
+    /// <summary>
+    /// Materializes poster bytes into the plugin data directory with
+    /// idempotent content-compare discipline: re-written only when the bytes
+    /// differ from the copy already on disk, and the collection's Primary image
+    /// re-pointed only when the file changed or the image does not already
+    /// reference it — so steady-state runs do no work. The sourceLabel ("Seed",
+    /// "TMDB", "Fanart.tv") names the resolved source in the log line.
+    /// </summary>
+    private async Task MaterializePosterAsync(BoxSet collection, string imagePath, byte[] bytes, int width, int height, string sourceLabel, CancellationToken cancellationToken)
+    {
+        var directory = Path.GetDirectoryName(imagePath)!;
         var wroteFile = false;
         if (!File.Exists(imagePath))
         {
             Directory.CreateDirectory(directory);
-            File.WriteAllBytes(imagePath, sourceBytes);
+            File.WriteAllBytes(imagePath, bytes);
             wroteFile = true;
         }
-        else if (!File.ReadAllBytes(imagePath).AsSpan().SequenceEqual(sourceBytes))
+        else if (!File.ReadAllBytes(imagePath).AsSpan().SequenceEqual(bytes))
         {
-            File.WriteAllBytes(imagePath, sourceBytes);
+            File.WriteAllBytes(imagePath, bytes);
             wroteFile = true;
         }
 
@@ -554,13 +631,13 @@ public class BuildCategoriesTask : IScheduledTask
         {
             Path = imagePath,
             Type = ImageType.Primary,
-            Width = seedImage.Width,
-            Height = seedImage.Height,
+            Width = width,
+            Height = height,
             DateModified = DateTime.UtcNow
         }, 0);
 
         await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
-        _logger.LogInformation("Applied the poster of Seed {SeedId} to Recommendation Collection {CollectionName}", seedId, collection.Name);
+        _logger.LogInformation("Applied the {Source} poster to Recommendation Collection {CollectionName}", sourceLabel, collection.Name);
     }
 
     private static List<ItemSnapshot> ToSnapshots(

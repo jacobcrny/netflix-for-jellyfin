@@ -49,6 +49,13 @@ public class PluginConfiguration : BasePluginConfiguration
     /// are still planned and logged, but nothing is deleted.
     /// </summary>
     public bool EnableOrphanCleanup { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the optional TMDB API key used to fetch posters for Recommendation Collections whose Seed
+    /// poster cannot be resolved locally. Defaults to the empty string (source skipped); configurations predating
+    /// this field keep the source skipped. The key is never logged or committed.
+    /// </summary>
+    public string TmdbApiKey { get; set; } = string.Empty;
 }
 
 /// <summary>
