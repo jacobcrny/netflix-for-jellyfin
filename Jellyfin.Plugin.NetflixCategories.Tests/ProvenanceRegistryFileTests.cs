@@ -33,7 +33,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var seedId = Guid.NewGuid();
         return ProvenanceRegistry.Empty
             .With(categoryCollectionId, new CollectionSource(CollectionSourceKind.Category, "Horror"))
-            .With(seedCollectionId, new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId));
+            .With(seedCollectionId, new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId, "tvdb-466439"));
     }
 
     [Fact]
@@ -79,6 +79,30 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.True(registry.IsEmpty);
+    }
+
+    [Fact]
+    public void Load_OldFileWithoutProviderIdLoadsTheEntryWithNullProviderId()
+    {
+        // Backward compatibility: registry files written before the provider-id
+        // field existed load unchanged — the field simply reads as null, and the
+        // entry stays valid.
+        Directory.CreateDirectory(_directory);
+        var collectionId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "collections": {
+                "{{collectionId}}": { "source": "Seed", "name": "Severance", "seedId": "{{seedId}}" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+        Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
     [Fact]
@@ -154,5 +178,6 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Contains("\"collections\"", text);
         Assert.Contains("Horror", text);
         Assert.Contains("Severance", text);
+        Assert.Contains("tvdb-466439", text);
     }
 }

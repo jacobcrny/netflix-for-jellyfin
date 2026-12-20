@@ -10,8 +10,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <param name="SeedTitle">Display name of the Seed item; interpolated into the collection name.</param>
 /// <param name="CollectionName">The collection name to use: "Because You Watched {SeedTitle}", with no prefix.</param>
 /// <param name="MemberIds">Ranked member item ids: similarity-ranked, excluding Watched items and all Seeds, capped at the configured maximum.</param>
+/// <param name="ProviderId">Normalized provider-id token extracted from the Seed's raw name (e.g. "tvdb-466439"), used to resolve an external poster when the Seed's local poster is unavailable; null when the Seed's name carries no provider-ID marker.</param>
 public sealed record RecommendationCollectionPlan(
     Guid SeedId,
     string SeedTitle,
     string CollectionName,
-    IReadOnlyList<Guid> MemberIds);
+    IReadOnlyList<Guid> MemberIds,
+    string? ProviderId = null);

@@ -9,17 +9,20 @@ public enum ManagedCollectionOutcome
     /// <summary>
     /// Registered, and its source still exists: keep the collection as-is. The
     /// adapter syncs membership when the source is active (an enabled Category, or
-    /// a Seed present in the current plan); a Disabled Category's collection stays
+    /// a Seed present in the current plan); a Disabled Category's collection and a
+    /// Recommendation Collection whose Seed item was deleted from the library stay
     /// frozen — kept, never synced, never cleaned up.
     /// </summary>
     Keep,
 
     /// <summary>
     /// Registered, but its source is gone (the Category was removed from
-    /// configuration, or the Seed aged out of the plan): an Orphaned Collection.
-    /// Planning only — whether the adapter executes the cleanup is decided by the
-    /// global orphan-cleanup toggle (ticket #11); when it is off, the collection
-    /// is kept and only logged.
+    /// configuration, or the Seed item is still in the library but aged out of the
+    /// current plan): an Orphaned Collection. Also surfaces for a registry entry
+    /// whose collection no longer exists, so the stale entry is dropped. Planning
+    /// only — whether the adapter executes the cleanup is decided by the global
+    /// orphan-cleanup toggle (ticket #11); when it is off, the collection is kept
+    /// and only logged.
     /// </summary>
     Delete,
 

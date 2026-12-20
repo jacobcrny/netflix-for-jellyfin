@@ -24,9 +24,13 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// Frozen semantics are honored: a Disabled Category is skipped unless its
 /// registered collection exists, in which case it is Keep (frozen) — never a
 /// cleanup candidate. A Disabled Category without a collection gets no plan at
-/// all: no migration adopt, no fresh Create — until it is re-enabled. Only
+/// all: no migration adopt, no fresh Create — until it is re-enabled. A
+/// registered Recommendation Collection whose Seed item was deleted from the
+/// library (its SeedId is absent from the current library snapshot) is also
+/// Keep (frozen) — there is no Seed left to recompute members from. Only
 /// removed Categories and (when Recommendation Collections are enabled) Seeds
-/// aged out of the current plan produce Delete.
+/// aged out of the current plan — item still in the library, simply not
+/// selected — produce Delete.
 /// Delete is planning only: whether the adapter executes the deletion is decided
 /// by the global orphan-cleanup toggle (ticket #11), not by the planner.
 /// </para>
@@ -53,13 +57,15 @@ public static class ManagedCollectionPlanner
     /// <param name="existingCollections">Snapshots of the collections that currently exist in the library.</param>
     /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state).</param>
     /// <param name="recommendationsEnabled">Whether Recommendation Collections are enabled; when false, Seed sources are out of scope.</param>
+    /// <param name="libraryItemIds">The ids of the items in the current library snapshot. Lets phase 3a split the fate of an unclaimed Seed: an id still in the library has simply aged out of the plan (Delete); an id absent from the library means the Seed item was deleted, so its collection is kept frozen.</param>
     /// <returns>One plan per managed collection: Categories in configuration order, then Seed plans, then orphaned-collection deletions.</returns>
     public static IReadOnlyList<ManagedCollectionPlan> Plan(
         ProvenanceRegistry registry,
         IReadOnlyList<CategorySnapshot> categories,
         IReadOnlyCollection<CollectionSnapshot> existingCollections,
         IReadOnlyList<RecommendationCollectionPlan> seedPlans,
-        bool recommendationsEnabled)
+        bool recommendationsEnabled,
+        IReadOnlyCollection<Guid> libraryItemIds)
     {
         var plans = new List<ManagedCollectionPlan>();
         var claimed = new HashSet<Guid>();
@@ -133,7 +139,7 @@ public static class ManagedCollectionPlanner
             // adopted or renamed — no 1.2.1 legacy exists for them.
             foreach (var seedPlan in seedPlans)
             {
-                var source = new CollectionSource(CollectionSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId);
+                var source = new CollectionSource(CollectionSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId, seedPlan.ProviderId);
                 var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
                 if (registered is not null)
                 {
@@ -146,11 +152,33 @@ public static class ManagedCollectionPlanner
             }
 
             // Phase 3a: registered Recommendation Collections whose Seed is no
-            // longer in the plan have aged out: Orphaned Collections.
+            // longer in the plan split on the library snapshot:
+            //   - the Seed item is still in the library but was not selected: it
+            //     aged out of the lookback window — an Orphaned Collection, Delete;
+            //   - the Seed item is absent from the library: the item was deleted,
+            //     so the collection is KEPT, frozen — there is no Seed left to
+            //     recompute members from, mirroring the Disabled-Category freeze;
+            //   - both the Seed and its collection are gone: nothing to freeze, so
+            //     the Delete outcome surfaces to drop the stale registry entry.
+            var liveItemIds = new HashSet<Guid>(libraryItemIds);
+            var existingCollectionIds = existingCollections.Select(collection => collection.Id).ToHashSet();
             foreach (var (collectionId, source) in registry.Entries)
             {
                 if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Seed)
                 {
+                    continue;
+                }
+
+                var collectionExists = existingCollectionIds.Contains(collectionId);
+                if (collectionExists && source.SeedId is { } seedId && liveItemIds.Contains(seedId))
+                {
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Delete, collectionId, source.CollectionName, source));
+                    continue;
+                }
+
+                if (collectionExists)
+                {
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, collectionId, source.CollectionName, source));
                     continue;
                 }
 

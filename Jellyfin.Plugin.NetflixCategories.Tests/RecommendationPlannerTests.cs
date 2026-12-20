@@ -385,6 +385,75 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
+    public void Plan_ExtractsTheTvdbProviderIdFromTheRawSeedName()
+    {
+        // Extraction is the inverse of the suffix strip: the normalized provider
+        // token "{tvdb-466439}" is carried on the plan so the adapter can resolve
+        // an external poster for the Seed even after the item is gone from the
+        // library. The collection name still carries the clean title.
+        var seed = Item(name: "Title (2026) {tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+
+        var plans = Plan([seed]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Title (2026)", plan.SeedTitle);
+        Assert.Equal("tvdb-466439", plan.ProviderId);
+    }
+
+    [Fact]
+    public void Plan_ExtractsTmdbAndImdbProviderIdsAlongsideTvdb()
+    {
+        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", watched: true, lastPlayed: Now.AddHours(-1));
+        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", watched: true, lastPlayed: Now.AddHours(-2));
+
+        var plans = Plan([tmdbSeed, imdbSeed]);
+
+        Assert.Equal(["tmdb-329865", "imdb-tt0111161"], plans.Select(plan => plan.ProviderId));
+    }
+
+    [Fact]
+    public void Plan_NormalizesTheProviderIdToken()
+    {
+        // The token is normalized: whitespace inside the marker is trimmed and
+        // the provider is lower-cased, so {tvdb - 466439} stores as tvdb-466439.
+        var seed = Item(name: "Title {tvdb - 466439}", watched: true, lastPlayed: Now.AddHours(-1));
+
+        var plans = Plan([seed]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Title", plan.SeedTitle);
+        Assert.Equal("tvdb-466439", plan.ProviderId);
+    }
+
+    [Fact]
+    public void Plan_ExtractsTheFirstProviderIdWhenMarkersAreStacked()
+    {
+        // Adjacent stacked markers strip together; the first marker's token is the
+        // one kept. (Markers separated by whitespace are not a trailing suffix the
+        // strip pass removes, so they are not extraction candidates either.)
+        var seed = Item(name: "Title {tmdb-329865}{tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+
+        var plans = Plan([seed]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Title", plan.SeedTitle);
+        Assert.Equal("tmdb-329865", plan.ProviderId);
+    }
+
+    [Fact]
+    public void Plan_LeavesProviderIdNullWhenTheNameCarriesNoSuffix()
+    {
+        // No trailing provider-ID marker → no provider id; braced text elsewhere
+        // in the title is not a provider marker either.
+        var plain = Item(name: "Dark Matter", watched: true, lastPlayed: Now.AddHours(-1));
+        var embedded = Item(name: "Se7en {brave}", watched: true, lastPlayed: Now.AddHours(-2));
+
+        var plans = Plan([plain, embedded]);
+
+        Assert.All(plans, plan => Assert.Null(plan.ProviderId));
+    }
+
+    [Fact]
     public void Plan_LeavesNamesWithoutTrailingProviderIdSuffixesUnchanged()
     {
         // Stripping is anchored at the end of the name and limited to provider-ID

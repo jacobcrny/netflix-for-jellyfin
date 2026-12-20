@@ -73,6 +73,16 @@ public static class RecommendationPlanner
         // member tie-breaks all see one clean name per title.
         var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
 
+        // Provider-id extraction reads the RAW names before the strip pass: the
+        // normalized token ("tvdb-466439") rides the plan so the adapter can
+        // resolve an external poster for a Seed even after the item is gone from
+        // the library. Keyed by item id; a duplicate id simply overwrites.
+        var providerIds = new Dictionary<Guid, string?>();
+        foreach (var item in items)
+        {
+            providerIds[item.Id] = ExtractProviderId(item.Name);
+        }
+
         var seeds = SelectSeeds(snapshot, settings, now);
         var seedIds = seeds.Select(seed => seed.Id).ToHashSet();
 
@@ -86,21 +96,22 @@ public static class RecommendationPlanner
         var cap = MemberCap.Clamp(maxItemsPerCategory);
 
         return seeds
-            .Select(seed => PlanForSeed(seed, candidates, cap))
+            .Select(seed => PlanForSeed(seed, candidates, cap, providerIds.GetValueOrDefault(seed.Id)))
             .ToList();
     }
 
     /// <summary>
     /// Builds one Recommendation Collection plan for a Seed: the collection name
-    /// from the single formatter, plus the Seed's similarity-ranked, capped
-    /// member ids.
+    /// from the single formatter, the Seed's provider-id token, plus the Seed's
+    /// similarity-ranked, capped member ids.
     /// </summary>
-    private static RecommendationCollectionPlan PlanForSeed(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap) =>
+    private static RecommendationCollectionPlan PlanForSeed(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap, string? providerId) =>
         new(
             seed.Id,
             seed.Name,
             CollectionSource.RecommendationCollectionName(seed.Name),
-            RankMembers(seed, candidates, cap).Select(item => item.Id).ToList());
+            RankMembers(seed, candidates, cap).Select(item => item.Id).ToList(),
+            providerId);
 
     /// <summary>
     /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
@@ -110,6 +121,41 @@ public static class RecommendationPlanner
     private static readonly Regex ProviderIdSuffix = new(
         @"\s*(?:\{\s*(?:tvdb|tmdb|imdb)\s*-[^}]*\})+\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// A single provider-ID metadata marker, e.g. "{tvdb-466439}": the recovery
+    /// view of <see cref="ProviderIdSuffix"/>, used to extract the provider token
+    /// from a raw name before the suffix strip pass.
+    /// </summary>
+    private static readonly Regex ProviderMarker = new(
+        @"\{\s*(tvdb|tmdb|imdb)\s*-\s*([^{}]*)\}",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Extracts the normalized provider-id token ("tvdb-466439") from a raw item
+    /// name's trailing provider-ID suffix; null when the name carries none. When
+    /// markers are stacked, the first one wins. The token is the inverse of the
+    /// <see cref="ProviderIdSuffix"/> strip: the provider is lower-cased and the
+    /// id trimmed, so "{tvdb - 466439}" normalizes to tvdb-466439. A marker with
+    /// an empty id yields null — there is no id to look up.
+    /// </summary>
+    private static string? ExtractProviderId(string name)
+    {
+        var suffix = ProviderIdSuffix.Match(name);
+        if (!suffix.Success)
+        {
+            return null;
+        }
+
+        var marker = ProviderMarker.Match(suffix.Value);
+        if (!marker.Success)
+        {
+            return null;
+        }
+
+        var id = marker.Groups[2].Value.Trim();
+        return id.Length == 0 ? null : marker.Groups[1].Value + "-" + id;
+    }
 
     /// <summary>
     /// Returns a snapshot with trailing provider-ID metadata suffixes stripped from

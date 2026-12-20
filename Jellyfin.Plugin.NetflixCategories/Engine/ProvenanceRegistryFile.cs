@@ -67,7 +67,7 @@ public static class ProvenanceRegistryFile
                     continue;
                 }
 
-                entries[collectionId] = new CollectionSource(kind, entry.Name, entry.SeedId);
+                entries[collectionId] = new CollectionSource(kind, entry.Name, entry.SeedId, entry.ProviderId);
             }
 
             return new ProvenanceRegistry(entries);
@@ -103,6 +103,7 @@ public static class ProvenanceRegistryFile
                     Source = entry.Value.Kind.ToString(),
                     Name = entry.Value.Name,
                     SeedId = entry.Value.SeedId,
+                    ProviderId = entry.Value.ProviderId,
                 }),
         };
 
@@ -125,5 +126,12 @@ public static class ProvenanceRegistryFile
         public string Name { get; set; } = string.Empty;
 
         public Guid? SeedId { get; set; }
+
+        /// <summary>
+        /// Normalized provider-id token for a Seed source (e.g. "tvdb-466439").
+        /// Absent from registry files written before the field existed — those
+        /// load with a null provider id.
+        /// </summary>
+        public string? ProviderId { get; set; }
     }
 }

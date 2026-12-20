@@ -108,7 +108,7 @@ public class BuildCategoriesTask : IScheduledTask
         var collectionSnapshots = existingBoxesets
             .Select(boxset => new CollectionSnapshot(boxset.Id, boxset.Name))
             .ToList();
-        var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots, seedPlans, recommendationsEnabled);
+        var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots, seedPlans, recommendationsEnabled, snapshots.Select(snapshot => snapshot.Id).ToList());
 
         for (var index = 0; index < plan.Count; index++)
         {
