@@ -1,0 +1,69 @@
+using System.Xml.Serialization;
+using Jellyfin.Plugin.NetflixCategories.Engine;
+
+namespace Jellyfin.Plugin.NetflixCategories.Tests;
+
+/// <summary>
+/// Configuration carry-over: a 1.2.1-era global configuration (without the
+/// Recommendation Collections fields) still deserializes, taking safe defaults for
+/// the new global fields — feature on, 5 Seeds, 30-day lookback. The real
+/// PluginConfiguration's base type lives in a Jellyfin assembly that is absent from
+/// the test runtime, so a stand-in mirrors its global shape — the same pattern as
+/// <see cref="CategoryDefinitionCarryOverTests"/> — and the new fields' defaults
+/// come from the engine's own constants, which PluginConfiguration also uses.
+/// </summary>
+public class RecommendationConfigCarryOverTests
+{
+    [Fact]
+    public void LegacyGlobalXml_DeserializesWithDefaultsForTheNewFields()
+    {
+        const string legacyXml =
+            "<ConfigurationFile>" +
+            "<RemoveItemsThatNoLongerMatch>true</RemoveItemsThatNoLongerMatch>" +
+            "<MaxItemsPerCategory>50</MaxItemsPerCategory>" +
+            "<CollectionPrefix>Netflix - </CollectionPrefix>" +
+            "</ConfigurationFile>";
+
+        var serializer = new XmlSerializer(typeof(ConfigurationFile));
+        using var reader = new StringReader(legacyXml);
+        var configuration = (ConfigurationFile?)serializer.Deserialize(reader);
+
+        Assert.NotNull(configuration);
+        Assert.True(configuration.RemoveItemsThatNoLongerMatch);
+        Assert.Equal(50, configuration.MaxItemsPerCategory);
+        Assert.Equal("Netflix - ", configuration.CollectionPrefix);
+
+        // New fields are absent from legacy configuration: defaults must be safe.
+        Assert.True(configuration.EnableRecommendationCollections);
+        Assert.Equal(RecommendationSettings.DefaultSeedCount, configuration.RecommendationSeedCount);
+        Assert.Equal(RecommendationSettings.DefaultLookbackDays, configuration.RecommendationLookbackDays);
+    }
+
+    [Fact]
+    public void RecommendationDefaults_MatchTheSpec()
+    {
+        Assert.Equal(5, RecommendationSettings.DefaultSeedCount);
+        Assert.Equal(30, RecommendationSettings.DefaultLookbackDays);
+    }
+
+    /// <summary>
+    /// Stand-in for the serialized configuration document's global fields; mirrors
+    /// PluginConfiguration's global shape (1.2.1-era fields plus the new
+    /// Recommendation fields with identical defaults). Named ConfigurationFile so
+    /// the XML root element matches, as in CategoryDefinitionCarryOverTests.
+    /// </summary>
+    public class ConfigurationFile
+    {
+        public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
+
+        public int MaxItemsPerCategory { get; set; } = 50;
+
+        public string CollectionPrefix { get; set; } = "Netflix - ";
+
+        public bool EnableRecommendationCollections { get; set; } = true;
+
+        public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;
+
+        public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
+    }
+}

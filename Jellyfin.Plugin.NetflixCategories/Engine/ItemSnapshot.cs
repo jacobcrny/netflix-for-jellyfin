@@ -24,6 +24,8 @@ public enum CategoryItemKind
 /// <param name="DateCreated">Creation date, used when no premiere date is known.</param>
 /// <param name="CommunityRating">Community rating, if any.</param>
 /// <param name="Watched">Whether at least one user has played the item (any-user semantics; computed by the adapter).</param>
+/// <param name="LastPlayed">When the item was last played, as the maximum across users and episodes, if known; drives Seed recency. Trailing member with a default so existing construction sites keep compiling.</param>
+/// <param name="Persons">Cast and crew person names credited to the item, used for similarity scoring; null or empty when unknown. Trailing member with a default so existing construction sites keep compiling.</param>
 public sealed record ItemSnapshot(
     Guid Id,
     CategoryItemKind Kind,
@@ -33,4 +35,6 @@ public sealed record ItemSnapshot(
     DateTime? PremiereDate,
     DateTime DateCreated,
     float? CommunityRating,
-    bool Watched = false);
+    bool Watched = false,
+    DateTime? LastPlayed = null,
+    IReadOnlyCollection<string>? Persons = null);
