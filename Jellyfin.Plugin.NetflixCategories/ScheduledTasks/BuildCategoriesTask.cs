@@ -153,149 +153,217 @@ public class BuildCategoriesTask : IScheduledTask
     /// its registry entry when orphan cleanup is enabled (ticket #11 executes
     /// Orphaned Collection cleanup behind the EnableOrphanCleanup toggle).
     /// </summary>
-    private async Task<ProvenanceRegistry> ApplyPlanAsync(
+    private Task<ProvenanceRegistry> ApplyPlanAsync(
         ManagedCollectionPlan managed,
         BuildContext context,
         ProvenanceRegistry registry,
         CancellationToken cancellationToken)
     {
-        switch (managed.Outcome)
+        // Exhaustive switch expression over every ManagedCollectionOutcome — the
+        // only C# construct the compiler checks for exhaustiveness. There is
+        // deliberately no discard arm: a sixth outcome breaks the build (CS8509,
+        // escalated to an error in the project file) instead of silently falling
+        // into the destructive Delete arm, and an out-of-range outcome throws
+        // SwitchExpressionException at runtime instead of deleting anything.
+        // CS8524 (unnamed enum values) is suppressed for the same reason: the
+        // planner only ever produces named outcomes, and any out-of-range value
+        // fails fast at runtime rather than reaching the Delete arm.
+#pragma warning disable CS8524
+        return managed.Outcome switch
         {
-            case ManagedCollectionOutcome.RenameAdopt:
-            {
-                var collection = context.BoxesetsById[managed.CollectionId!.Value];
-                var previousName = collection.Name;
-                collection.Name = managed.CollectionName;
-                await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation("Renamed collection '{PreviousName}' to '{CollectionName}' and adopted it into the provenance registry", previousName, managed.CollectionName);
-                await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
-                return registry.With(collection.Id, managed.Source);
-            }
-
-            case ManagedCollectionOutcome.Adopt:
-            {
-                var collection = context.BoxesetsById[managed.CollectionId!.Value];
-                _logger.LogInformation("Adopted existing collection {CollectionName} into the provenance registry", managed.CollectionName);
-                await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
-                return registry.With(collection.Id, managed.Source);
-            }
-
-            case ManagedCollectionOutcome.Create:
-            {
-                var memberIds = ResolveMemberIds(managed, context);
-                var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
-                {
-                    Name = managed.CollectionName,
-                    IsLocked = true,
-                    ItemIdList = memberIds.Select(id => id.ToString("N")).ToArray()
-                }).ConfigureAwait(false);
-
-                context.BoxesetsById[collection.Id] = collection;
-                _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
-                // Category collections carry their category tile; Recommendation
-                // Collections (Seed sources) carry the default fallback tile.
-                var imageKey = managed.Source.Kind == CollectionSourceKind.Category
-                    ? CategoryImages.GetKeyForCategory(managed.Source.Name)
-                    : CategoryImages.DefaultImageKey;
-                await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
-
-                return registry.With(collection.Id, managed.Source);
-            }
-
-            case ManagedCollectionOutcome.Keep:
-            {
-                var collection = context.BoxesetsById[managed.CollectionId!.Value];
-                if (managed.Source.Kind == CollectionSourceKind.Category)
-                {
-                    var category = FindCategory(context.Categories, managed.Source.Name);
-                    if (category is null || !category.Enabled)
-                    {
-                        // A Disabled Category is frozen: its Managed Collection is
-                        // neither synchronized nor touched in any way.
-                        _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
-                        return registry;
-                    }
-
-                    var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
-                    await SynchronizeCollectionAsync(collection, matches.Select(item => item.Id).ToArray(), context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-                    await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category.Name), cancellationToken).ConfigureAwait(false);
-                    return registry.With(collection.Id, managed.Source);
-                }
-
-                var seedPlan = context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId);
-                if (seedPlan is null)
-                {
-                    return registry;
-                }
-
-                await SynchronizeCollectionAsync(collection, seedPlan.MemberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-                // Recommendation Collections present with the default fallback tile.
-                await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
-                return registry.With(collection.Id, managed.Source);
-            }
-
-            case ManagedCollectionOutcome.Delete:
-            default:
-            {
-                // Orphaned Collection: its Category was removed from configuration,
-                // or its Seed aged out of the lookback window. Execution is gated by
-                // the global EnableOrphanCleanup toggle (default on); when it is off,
-                // nothing is deleted and the collection is kept for inspection.
-                if (!context.Configuration.EnableOrphanCleanup)
-                {
-                    _logger.LogInformation("Orphan cleanup is disabled; keeping Orphaned Collection {CollectionName} ({CollectionId}) — no deletion performed", managed.CollectionName, managed.CollectionId);
-                    return registry;
-                }
-
-                if (managed.CollectionId is not { } collectionId)
-                {
-                    // Defensive: a Delete plan always targets a registered collection id.
-                    return registry;
-                }
-
-                var reason = managed.Source.Kind == CollectionSourceKind.Category
-                    ? "its Category was removed from configuration"
-                    : "its Seed aged out of the lookback window";
-
-                // Re-verify the collection still exists before deleting: it may have
-                // been hand-deleted since the run's library snapshot. Either way the
-                // registry entry is dropped — a delete for a collection that is
-                // already gone simply removes the stale entry.
-                if (context.BoxesetsById.TryGetValue(collectionId, out var orphan))
-                {
-                    _libraryManager.DeleteItem(orphan, new DeleteOptions());
-                    _logger.LogInformation("Deleted Orphaned Collection {CollectionName} ({CollectionId}): {Reason}", orphan.Name, collectionId, reason);
-                }
-                else
-                {
-                    _logger.LogInformation("Orphaned Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry ({Reason})", managed.CollectionName, collectionId, reason);
-                }
-
-                return registry.Without(collectionId);
-            }
-        }
+            ManagedCollectionOutcome.RenameAdopt => ApplyRenameAdoptAsync(managed, context, registry, cancellationToken),
+            ManagedCollectionOutcome.Adopt => ApplyAdoptAsync(managed, context, registry, cancellationToken),
+            ManagedCollectionOutcome.Create => ApplyCreateAsync(managed, context, registry, cancellationToken),
+            ManagedCollectionOutcome.Keep => ApplyKeepAsync(managed, context, registry, cancellationToken),
+            ManagedCollectionOutcome.Delete => ApplyDeleteAsync(managed, context, registry),
+        };
+#pragma warning restore CS8524
     }
 
     /// <summary>
-    /// Resolves the member ids for a Create plan: the Category's current Matches
-    /// for a category source, or the Seed's ranked members for a Recommendation
-    /// Collection.
+    /// RenameAdopt: renames the legacy-prefixed collection to its Category name,
+    /// then adopts and registers it.
     /// </summary>
-    private IReadOnlyList<Guid> ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
+    private async Task<ProvenanceRegistry> ApplyRenameAdoptAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        var collection = context.BoxesetsById[managed.CollectionId!.Value];
+        var previousName = collection.Name;
+        collection.Name = managed.CollectionName;
+        await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Renamed collection '{PreviousName}' to '{CollectionName}' and adopted it into the provenance registry", previousName, managed.CollectionName);
+        await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+        return registry.With(collection.Id, managed.Source);
+    }
+
+    /// <summary>
+    /// Adopt: registers an existing collection under its Category as-is.
+    /// </summary>
+    private async Task<ProvenanceRegistry> ApplyAdoptAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        var collection = context.BoxesetsById[managed.CollectionId!.Value];
+        _logger.LogInformation("Adopted existing collection {CollectionName} into the provenance registry", managed.CollectionName);
+        await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+        return registry.With(collection.Id, managed.Source);
+    }
+
+    /// <summary>
+    /// Create: creates a fresh Managed Collection for the source's current
+    /// membership and registers it.
+    /// </summary>
+    private async Task<ProvenanceRegistry> ApplyCreateAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        var memberIds = ResolveMemberIds(managed, context) ?? [];
+        var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
+        {
+            Name = managed.CollectionName,
+            IsLocked = true,
+            ItemIdList = memberIds.Select(id => id.ToString("N")).ToArray()
+        }).ConfigureAwait(false);
+
+        context.BoxesetsById[collection.Id] = collection;
+        _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
+        // Category collections carry their category tile; Recommendation
+        // Collections (Seed sources) carry the default fallback tile.
+        var imageKey = managed.Source.Kind == CollectionSourceKind.Category
+            ? CategoryImages.GetKeyForCategory(managed.Source.Name)
+            : CategoryImages.DefaultImageKey;
+        await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
+
+        return registry.With(collection.Id, managed.Source);
+    }
+
+    /// <summary>
+    /// Keep: refreshes the registration, synchronizing membership only while the
+    /// source is active — an enabled Category, or a Seed present in the current
+    /// plan. A Disabled Category's Managed Collection stays frozen.
+    /// </summary>
+    private async Task<ProvenanceRegistry> ApplyKeepAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        var collection = context.BoxesetsById[managed.CollectionId!.Value];
+        if (managed.Source.Kind == CollectionSourceKind.Category)
+        {
+            var category = FindCategory(context.Categories, managed.Source.Name);
+            if (category is null || !category.Enabled)
+            {
+                // A Disabled Category is frozen: its Managed Collection is
+                // neither synchronized nor touched in any way.
+                _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
+                return registry;
+            }
+
+            var memberIds = ResolveMemberIds(managed, context);
+            if (memberIds is null)
+            {
+                // Defensive: the Category gate above just resolved, so the
+                // Category's membership resolves too.
+                return registry;
+            }
+
+            await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category.Name), cancellationToken).ConfigureAwait(false);
+            return registry.With(collection.Id, managed.Source);
+        }
+
+        var seedMemberIds = ResolveMemberIds(managed, context);
+        if (seedMemberIds is null)
+        {
+            // Defensive: a Keep plan is only emitted for a Seed that is still in
+            // the current plan, so its membership resolves too.
+            return registry;
+        }
+
+        await SynchronizeCollectionAsync(collection, seedMemberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+        // Recommendation Collections present with the default fallback tile.
+        await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+        return registry.With(collection.Id, managed.Source);
+    }
+
+    /// <summary>
+    /// Delete: removes the Orphaned Collection and drops its registry entry when
+    /// orphan cleanup is enabled.
+    /// </summary>
+    private async Task<ProvenanceRegistry> ApplyDeleteAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry)
+    {
+        // Orphaned Collection: its Category was removed from configuration,
+        // or its Seed aged out of the lookback window. Execution is gated by
+        // the global EnableOrphanCleanup toggle (default on); when it is off,
+        // nothing is deleted and the collection is kept for inspection.
+        if (!context.Configuration.EnableOrphanCleanup)
+        {
+            _logger.LogInformation("Orphan cleanup is disabled; keeping Orphaned Collection {CollectionName} ({CollectionId}) — no deletion performed", managed.CollectionName, managed.CollectionId);
+            return registry;
+        }
+
+        if (managed.CollectionId is not { } collectionId)
+        {
+            // Defensive: a Delete plan always targets a registered collection id.
+            return registry;
+        }
+
+        var reason = managed.Source.Kind == CollectionSourceKind.Category
+            ? "its Category was removed from configuration"
+            : "its Seed aged out of the lookback window";
+
+        // Re-verify the collection still exists before deleting: it may have
+        // been hand-deleted since the run's library snapshot. Either way the
+        // registry entry is dropped — a delete for a collection that is
+        // already gone simply removes the stale entry.
+        if (context.BoxesetsById.TryGetValue(collectionId, out var orphan))
+        {
+            _libraryManager.DeleteItem(orphan, new DeleteOptions());
+            _logger.LogInformation("Deleted Orphaned Collection {CollectionName} ({CollectionId}): {Reason}", orphan.Name, collectionId, reason);
+        }
+        else
+        {
+            _logger.LogInformation("Orphaned Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry ({Reason})", managed.CollectionName, collectionId, reason);
+        }
+
+        return registry.Without(collectionId);
+    }
+
+    /// <summary>
+    /// Resolves the member ids a Managed Collection should hold for its source —
+    /// the single place the adapter resolves BoxSet membership: the Category's
+    /// current Matches for a category source, or the Seed's ranked members for a
+    /// Recommendation Collection. Returns null when the source does not resolve —
+    /// its Category was removed from configuration, or its Seed aged out of the
+    /// current plan — so callers can freeze the collection instead of
+    /// synchronizing an empty membership over it.
+    /// </summary>
+    private IReadOnlyList<Guid>? ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
     {
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
             var category = FindCategory(context.Categories, managed.Source.Name);
             if (category is null)
             {
-                return [];
+                return null;
             }
 
             var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
             return matches.Select(item => item.Id).ToList();
         }
 
-        return context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId)?.MemberIds ?? [];
+        return context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId)?.MemberIds;
     }
 
     /// <summary>
