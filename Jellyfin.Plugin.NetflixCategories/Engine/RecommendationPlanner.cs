@@ -1,3 +1,5 @@
+using System.Text.RegularExpressions;
+
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
@@ -62,7 +64,10 @@ public static class RecommendationPlanner
         }
 
         // Materialize once: the candidate pool is enumerated per Seed below.
-        var allItems = items.ToList();
+        // Names are stripped of trailing provider-ID metadata suffixes ("{tvdb-…}",
+        // "{tmdb-…}", "{imdb-…}") in this input pass, so Seed dedup, collection
+        // names, and member tie-breaks all see one clean name per title.
+        var allItems = items.Select(CleanProviderIdSuffixes).ToList();
 
         var seeds = SelectSeeds(allItems, settings, now);
         var seedIds = seeds.Select(seed => seed.Id).ToHashSet();
@@ -84,6 +89,25 @@ public static class RecommendationPlanner
                 $"Because You Watched {seed.Name}",
                 RankMembers(seed, candidates, cap).Select(item => item.Id).ToList()))
             .ToList();
+    }
+
+    /// <summary>
+    /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
+    /// e.g. "{tvdb-466439}", "{tmdb-123}", "{imdb-tt0111161}". Matches only at the
+    /// end of the name, so markers embedded mid-title are left alone.
+    /// </summary>
+    private static readonly Regex ProviderIdSuffix = new(
+        @"\s*(?:\{\s*(?:tvdb|tmdb|imdb)\s*-[^}]*\})+\s*$",
+        RegexOptions.Compiled | RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Returns a snapshot with trailing provider-ID metadata suffixes stripped from
+    /// its name; the same instance when the name has no such suffix.
+    /// </summary>
+    private static ItemSnapshot CleanProviderIdSuffixes(ItemSnapshot item)
+    {
+        var name = ProviderIdSuffix.Replace(item.Name, string.Empty);
+        return name == item.Name ? item : item with { Name = name };
     }
 
     /// <summary>

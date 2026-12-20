@@ -324,6 +324,75 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
+    public void Plan_StripsProviderIdSuffixesFromSeedAndCollectionNames()
+    {
+        // Jellyfin appends provider-metadata suffixes like "{tvdb-…}" to some item
+        // names; the Recommendation Collection name must present the clean title.
+        var seed = Item(name: "Title (2026) {tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+
+        var plans = Plan([seed]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Title (2026)", plan.SeedTitle);
+        Assert.Equal("Because You Watched Title (2026)", plan.CollectionName);
+    }
+
+    [Fact]
+    public void Plan_DeduplicatesSeedsByCleanedNameKeepingTheMostRecent()
+    {
+        // A raw and a cleaned variant of one title share one collection name: the
+        // dedup key is the cleaned name, so the two never plan duplicate collections.
+        var rawVariant = Item(name: "Hamlet {tvdb-111}", watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var cleanVariant = Item(name: "Hamlet", watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+
+        var plans = Plan([rawVariant, cleanVariant]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(cleanVariant.Id, plan.SeedId);
+        Assert.Equal("Hamlet", plan.SeedTitle);
+        Assert.Equal("Because You Watched Hamlet", plan.CollectionName);
+    }
+
+    [Fact]
+    public void Plan_StripsTmdbAndImdbSuffixesAlongsideTvdb()
+    {
+        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", watched: true, lastPlayed: Now.AddHours(-1));
+        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", watched: true, lastPlayed: Now.AddHours(-2));
+
+        var plans = Plan([tmdbSeed, imdbSeed]);
+
+        Assert.Equal(["Arrival", "Shadow"], plans.Select(plan => plan.SeedTitle));
+        Assert.Equal(["Because You Watched Arrival", "Because You Watched Shadow"], plans.Select(plan => plan.CollectionName));
+    }
+
+    [Fact]
+    public void Plan_LeavesNamesWithoutTrailingProviderIdSuffixesUnchanged()
+    {
+        // Stripping is anchored at the end of the name and limited to provider-ID
+        // markers: braced text elsewhere in the title is preserved verbatim.
+        var plain = Item(name: "Dark Matter", watched: true, lastPlayed: Now.AddHours(-1));
+        var embedded = Item(name: "Se7en {brave} {tvdb-1}", watched: true, lastPlayed: Now.AddHours(-2));
+
+        var plans = Plan([plain, embedded]);
+
+        Assert.Equal(["Dark Matter", "Se7en {brave}"], plans.Select(plan => plan.SeedTitle));
+    }
+
+    [Fact]
+    public void Plan_SkipsSeedsWhoseNameIsOnlyAProviderIdSuffix()
+    {
+        // A name that is nothing but the suffix cleans to empty, exactly like a
+        // nameless item: it cannot ground a collection name.
+        var suffixOnly = Item(name: "{tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+        var named = Item(name: "Named", watched: true, lastPlayed: Now.AddHours(-2));
+
+        var plans = Plan([suffixOnly, named]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(named.Id, plan.SeedId);
+    }
+
+    [Fact]
     public void Plan_AllowsAnItemToAppearInMultipleSeedCollections()
     {
         // Each collection is planned independently: an item similar to several
