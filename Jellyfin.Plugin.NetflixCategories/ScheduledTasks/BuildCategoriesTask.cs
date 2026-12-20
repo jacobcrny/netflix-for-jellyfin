@@ -84,6 +84,14 @@ public class BuildCategoriesTask : IScheduledTask
                 continue;
             }
 
+            if (!CategoryEligibility.IsEligible(new CategorySnapshot(category.Name, category.Enabled)))
+            {
+                // A Disabled Category is frozen: skip it entirely so its Managed
+                // Collection is neither synced nor touched in any way.
+                _logger.LogDebug("Skipping Disabled Category {CategoryName}", category.Name);
+                continue;
+            }
+
             var collectionName = prefix + category.Name.Trim();
             var matches = CategoryEngine.SelectMatches(snapshots, ToRule(category), configuration.MaxItemsPerCategory, DateTime.UtcNow);
 

@@ -50,6 +50,15 @@ public class CategoryDefinition
 
     public string SortBy { get; set; } = "PremiereDate";
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the Category takes part in runs.
+    /// A Disabled Category is frozen: its Managed Collection is neither synced
+    /// nor cleaned up until the Category is re-enabled or removed. Defaults to
+    /// <see langword="true"/>, so configurations predating this field keep their
+    /// current behavior.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
     public static CategoryDefinition[] GetDefaults()
     {
         return
