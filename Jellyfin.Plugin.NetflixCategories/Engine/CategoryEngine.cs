@@ -28,7 +28,8 @@ public static class CategoryEngine
             && MatchesNone(item.Tags, rule.ExcludeTags)
             && MatchesAge(item, rule.MaxAgeDays, now)
             && MatchesYearWindow(item, rule.YearMin, rule.YearMax)
-            && MatchesRating(item, rule.MinCommunityRating));
+            && MatchesRating(item, rule.MinCommunityRating)
+            && MatchesUnwatchedOnly(item, rule.UnwatchedOnly));
 
         IEnumerable<ItemSnapshot> sorted = SortKey(rule.SortBy) switch
         {
@@ -102,6 +103,11 @@ public static class CategoryEngine
 
         return (!yearMin.HasValue || year.Value >= yearMin.Value)
             && (!yearMax.HasValue || year.Value <= yearMax.Value);
+    }
+
+    private static bool MatchesUnwatchedOnly(ItemSnapshot item, bool unwatchedOnly)
+    {
+        return !unwatchedOnly || !item.Watched;
     }
 
     private static bool MatchesAge(ItemSnapshot item, int? maxAgeDays, DateTime now)

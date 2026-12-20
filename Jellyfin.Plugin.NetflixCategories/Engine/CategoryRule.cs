@@ -13,6 +13,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <param name="ExcludeTags">Excluded tags; an item carrying any of them never matches.</param>
 /// <param name="YearMin">Earliest release year, inclusive; when a window is set, items without a premiere date never match.</param>
 /// <param name="YearMax">Latest release year, inclusive; when a window is set, items without a premiere date never match.</param>
+/// <param name="UnwatchedOnly">When true, only items that no user has Watched match.</param>
 public sealed record CategoryRule(
     string ItemType,
     IReadOnlyCollection<string> Genres,
@@ -23,4 +24,5 @@ public sealed record CategoryRule(
     IReadOnlyCollection<string> ExcludeGenres,
     IReadOnlyCollection<string> ExcludeTags,
     int? YearMin,
-    int? YearMax);
+    int? YearMax,
+    bool UnwatchedOnly = false);

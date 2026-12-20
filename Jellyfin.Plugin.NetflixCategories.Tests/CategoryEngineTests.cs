@@ -18,7 +18,8 @@ public class CategoryEngineTests
         DateTime? premiereDate = null,
         DateTime? dateCreated = null,
         float? rating = null,
-        Guid? id = null) => new(
+        Guid? id = null,
+        bool watched = false) => new(
             id ?? Guid.NewGuid(),
             kind,
             name,
@@ -26,7 +27,8 @@ public class CategoryEngineTests
             tags ?? [],
             premiereDate,
             dateCreated ?? new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            rating);
+            rating,
+            watched);
 
     private static CategoryRule Rule(
         string itemType = "Both",
@@ -38,7 +40,8 @@ public class CategoryEngineTests
         string[]? excludeGenres = null,
         string[]? excludeTags = null,
         int? yearMin = null,
-        int? yearMax = null) => new(itemType, genres ?? [], tags ?? [], maxAgeDays, minRating, sortBy, excludeGenres ?? [], excludeTags ?? [], yearMin, yearMax);
+        int? yearMax = null,
+        bool unwatchedOnly = false) => new(itemType, genres ?? [], tags ?? [], maxAgeDays, minRating, sortBy, excludeGenres ?? [], excludeTags ?? [], yearMin, yearMax, unwatchedOnly);
 
     private static IReadOnlyList<Guid> SelectIds(IEnumerable<ItemSnapshot> items, CategoryRule rule, int maxItems = 500) =>
         CategoryEngine.SelectMatches(items, rule, maxItems, Now).Select(i => i.Id).ToList();
@@ -634,5 +637,56 @@ public class CategoryEngineTests
         var selected = SelectIds([excludedGenre, excludedTag, tooOld, tooNew, noYear, match], rule);
 
         Assert.Equal([match.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_ExcludesItemsWatchedByAnyUserWhenUnwatchedOnlyIsSet()
+    {
+        // The Watched flag is the adapter's any-user aggregation: one play by anyone
+        // in the household sets it, and UnwatchedOnly then excludes the item for all.
+        var unwatched = Item(premiereDate: Now.AddDays(-2));
+        var watched = Item(premiereDate: Now.AddDays(-1), watched: true);
+
+        var selected = SelectIds([watched, unwatched], Rule(unwatchedOnly: true));
+
+        Assert.Equal([unwatched.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_KeepsWatchedItemsWhenUnwatchedOnlyIsNotSet()
+    {
+        var watched = Item(premiereDate: Now.AddDays(-1), watched: true);
+
+        var selected = SelectIds([watched], Rule());
+
+        Assert.Equal([watched.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_AppliesUnwatchedOnlyTogetherWithTheOtherRules()
+    {
+        var match = Item(kind: CategoryItemKind.Movie, genres: ["Action"], rating: 8.0F, premiereDate: Now.AddDays(-5));
+        var watchedMatch = Item(kind: CategoryItemKind.Movie, genres: ["Action"], rating: 9.0F, premiereDate: Now.AddDays(-1), watched: true);
+        var wrongGenre = Item(kind: CategoryItemKind.Movie, genres: ["Comedy"], rating: 9.0F, premiereDate: Now.AddDays(-1));
+
+        var rule = Rule(itemType: "Movie", genres: ["Action"], minRating: 7.0F, sortBy: "CommunityRating", unwatchedOnly: true);
+        var selected = SelectIds([watchedMatch, wrongGenre, match], rule);
+
+        Assert.Equal([match.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_FiltersWatchedItemsBeforeCappingToMaxItems()
+    {
+        var watched = Enumerable.Range(0, 3)
+            .Select(i => Item(premiereDate: Now.AddDays(-i), watched: true))
+            .ToList();
+        var unwatched = Enumerable.Range(0, 3)
+            .Select(i => Item(premiereDate: Now.AddDays(-10 - i)))
+            .ToList();
+
+        var selected = SelectIds(watched.Concat(unwatched), Rule(unwatchedOnly: true), maxItems: 2);
+
+        Assert.Equal([unwatched[0].Id, unwatched[1].Id], selected);
     }
 }

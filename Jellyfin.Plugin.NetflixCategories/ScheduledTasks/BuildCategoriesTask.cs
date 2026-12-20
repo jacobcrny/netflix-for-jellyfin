@@ -6,6 +6,7 @@ using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Entities.Movies;
+using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Model.Entities;
@@ -25,6 +26,8 @@ public class BuildCategoriesTask : IScheduledTask
     private readonly IApplicationPaths _applicationPaths;
     private readonly ICollectionManager _collectionManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly IUserManager _userManager;
+    private readonly IUserDataManager _userDataManager;
     private readonly ILogger<BuildCategoriesTask> _logger;
 
     public BuildCategoriesTask(
@@ -32,12 +35,16 @@ public class BuildCategoriesTask : IScheduledTask
         IApplicationPaths applicationPaths,
         ICollectionManager collectionManager,
         ILibraryManager libraryManager,
+        IUserManager userManager,
+        IUserDataManager userDataManager,
         ILogger<BuildCategoriesTask> logger)
     {
         _itemPersistenceService = itemPersistenceService;
         _applicationPaths = applicationPaths;
         _collectionManager = collectionManager;
         _libraryManager = libraryManager;
+        _userManager = userManager;
+        _userDataManager = userDataManager;
         _logger = logger;
     }
 
@@ -65,7 +72,8 @@ public class BuildCategoriesTask : IScheduledTask
             OrderBy = [(ItemSortBy.SortName, SortOrder.Ascending)]
         });
 
-        var snapshots = ToSnapshots(libraryItems);
+        var watchedIds = ComputeWatchedItemIds(libraryItems);
+        var snapshots = ToSnapshots(libraryItems, watchedIds);
 
         var existingCollections = _libraryManager.GetItemList(new InternalItemsQuery
         {
@@ -201,7 +209,7 @@ public class BuildCategoriesTask : IScheduledTask
         await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
     }
 
-    private static List<ItemSnapshot> ToSnapshots(IEnumerable<BaseItem> items)
+    private static List<ItemSnapshot> ToSnapshots(IEnumerable<BaseItem> items, HashSet<Guid> watchedIds)
     {
         var snapshots = new List<ItemSnapshot>();
         foreach (var item in items)
@@ -215,11 +223,81 @@ public class BuildCategoriesTask : IScheduledTask
 
             if (kind is not null)
             {
-                snapshots.Add(new ItemSnapshot(item.Id, kind.Value, item.Name, item.Genres, item.Tags, item.PremiereDate, item.DateCreated, item.CommunityRating));
+                snapshots.Add(new ItemSnapshot(item.Id, kind.Value, item.Name, item.Genres, item.Tags, item.PremiereDate, item.DateCreated, item.CommunityRating, watchedIds.Contains(item.Id)));
             }
         }
 
         return snapshots;
+    }
+
+    /// <summary>
+    /// Computes the ids of items that at least one user has played (any-user Watched).
+    /// Jellyfin 12.4 has no "played by any user" query, so play state is aggregated here:
+    /// one batched user-data query per user for the candidate items, plus an episode
+    /// rollup for series, because Jellyfin records playback on episodes rather than on
+    /// the series itself. Partial/resumable playback counts as played: once anyone in
+    /// the household has started a title, it is Watched for everyone.
+    /// </summary>
+    private HashSet<Guid> ComputeWatchedItemIds(IReadOnlyList<BaseItem> items)
+    {
+        var watched = new HashSet<Guid>();
+        var users = _userManager.GetUsers().ToList();
+        if (users.Count == 0 || items.Count == 0)
+        {
+            return watched;
+        }
+
+        foreach (var user in users)
+        {
+            foreach (var (itemId, userData) in _userDataManager.GetUserDataBatch(items, user))
+            {
+                if (HasAnyPlayback(userData))
+                {
+                    watched.Add(itemId);
+                }
+            }
+        }
+
+        var seriesIds = items
+            .Where(item => item.GetBaseItemKind() == BaseItemKind.Series)
+            .Select(item => item.Id)
+            .ToHashSet();
+
+        if (seriesIds.Count == 0)
+        {
+            return watched;
+        }
+
+        var episodes = _libraryManager.GetItemList(new InternalItemsQuery
+        {
+            Recursive = true,
+            IncludeItemTypes = [BaseItemKind.Episode],
+            IsVirtualItem = false
+        }).OfType<Episode>().Where(episode => seriesIds.Contains(episode.SeriesId)).ToList();
+
+        if (episodes.Count == 0)
+        {
+            return watched;
+        }
+
+        var seriesIdByEpisodeId = episodes.ToDictionary(episode => episode.Id, episode => episode.SeriesId);
+        foreach (var user in users)
+        {
+            foreach (var (episodeId, userData) in _userDataManager.GetUserDataBatch(episodes, user))
+            {
+                if (HasAnyPlayback(userData) && seriesIdByEpisodeId.TryGetValue(episodeId, out var seriesId))
+                {
+                    watched.Add(seriesId);
+                }
+            }
+        }
+
+        return watched;
+    }
+
+    private static bool HasAnyPlayback(UserItemData userData)
+    {
+        return userData.Played || userData.PlayCount > 0 || userData.PlaybackPositionTicks > 0;
     }
 
     private static CategoryRule ToRule(CategoryDefinition category) => new(
@@ -232,5 +310,6 @@ public class BuildCategoriesTask : IScheduledTask
         category.ExcludeGenres,
         category.ExcludeTags,
         category.YearMin,
-        category.YearMax);
+        category.YearMax,
+        category.UnwatchedOnly);
 }

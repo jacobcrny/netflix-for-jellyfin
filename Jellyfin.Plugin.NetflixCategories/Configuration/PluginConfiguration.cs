@@ -79,6 +79,11 @@ public class CategoryDefinition
     /// </summary>
     public int? YearMax { get; set; }
 
+    /// <summary>
+    /// Gets or sets a value indicating whether the category only includes items that no user has Watched yet. Defaults to false, so existing configuration keeps its current behavior.
+    /// </summary>
+    public bool UnwatchedOnly { get; set; }
+
     public static CategoryDefinition[] GetDefaults()
     {
         return

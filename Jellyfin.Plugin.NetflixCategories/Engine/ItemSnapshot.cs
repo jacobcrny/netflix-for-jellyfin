@@ -23,6 +23,7 @@ public enum CategoryItemKind
 /// <param name="PremiereDate">Premiere date, if known; its year drives the release-year window.</param>
 /// <param name="DateCreated">Creation date, used when no premiere date is known.</param>
 /// <param name="CommunityRating">Community rating, if any.</param>
+/// <param name="Watched">Whether at least one user has played the item (any-user semantics; computed by the adapter).</param>
 public sealed record ItemSnapshot(
     Guid Id,
     CategoryItemKind Kind,
@@ -31,4 +32,5 @@ public sealed record ItemSnapshot(
     IReadOnlyCollection<string> Tags,
     DateTime? PremiereDate,
     DateTime DateCreated,
-    float? CommunityRating);
+    float? CommunityRating,
+    bool Watched = false);
