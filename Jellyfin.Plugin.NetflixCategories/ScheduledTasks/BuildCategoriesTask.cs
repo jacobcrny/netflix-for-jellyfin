@@ -148,7 +148,7 @@ public class BuildCategoriesTask : IScheduledTask
     /// <summary>
     /// Applies one planned lifecycle action and returns the updated registry:
     /// rename-adopt and adopt register existing collections, create registers the
-    /// new collection, keep refreshes the registration (and syncs membership only
+    /// new collection, keep re-records the registration (and syncs membership only
     /// while the source is active), and delete removes the collection and drops
     /// its registry entry when orphan cleanup is enabled (ticket #11 executes
     /// Orphaned Collection cleanup behind the EnableOrphanCleanup toggle).
@@ -224,7 +224,7 @@ public class BuildCategoriesTask : IScheduledTask
         ProvenanceRegistry registry,
         CancellationToken cancellationToken)
     {
-        var memberIds = ResolveMemberIds(managed, context) ?? [];
+        var memberIds = ResolveMemberIds(managed, context, null) ?? [];
         var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
         {
             Name = managed.CollectionName,
@@ -245,7 +245,7 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Keep: refreshes the registration, synchronizing membership only while the
+    /// Keep: re-records the registration, synchronizing membership only while the
     /// source is active — an enabled Category, or a Seed present in the current
     /// plan. A Disabled Category's Managed Collection stays frozen.
     /// </summary>
@@ -256,9 +256,10 @@ public class BuildCategoriesTask : IScheduledTask
         CancellationToken cancellationToken)
     {
         var collection = context.BoxesetsById[managed.CollectionId!.Value];
+        CategoryDefinition? category = null;
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            var category = FindCategory(context.Categories, managed.Source.Name);
+            category = FindCategory(context.Categories, managed.Source.Name);
             if (category is null || !category.Enabled)
             {
                 // A Disabled Category is frozen: its Managed Collection is
@@ -266,31 +267,24 @@ public class BuildCategoriesTask : IScheduledTask
                 _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
                 return registry;
             }
-
-            var memberIds = ResolveMemberIds(managed, context);
-            if (memberIds is null)
-            {
-                // Defensive: the Category gate above just resolved, so the
-                // Category's membership resolves too.
-                return registry;
-            }
-
-            await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category.Name), cancellationToken).ConfigureAwait(false);
-            return registry.With(collection.Id, managed.Source);
         }
 
-        var seedMemberIds = ResolveMemberIds(managed, context);
-        if (seedMemberIds is null)
+        var memberIds = ResolveMemberIds(managed, context, category);
+        if (memberIds is null)
         {
-            // Defensive: a Keep plan is only emitted for a Seed that is still in
-            // the current plan, so its membership resolves too.
+            // Defensive: the gate above resolved the Category, and a Keep plan is
+            // only emitted for a Seed that is still in the current plan, so the
+            // membership resolves for either source kind.
             return registry;
         }
 
-        await SynchronizeCollectionAsync(collection, seedMemberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-        // Recommendation Collections present with the default fallback tile.
-        await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+        await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+        // Category collections carry their category tile; Recommendation
+        // Collections (Seed sources) carry the default fallback tile.
+        var imageKey = managed.Source.Kind == CollectionSourceKind.Category
+            ? CategoryImages.GetKeyForCategory(category!.Name)
+            : CategoryImages.DefaultImageKey;
+        await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
         return registry.With(collection.Id, managed.Source);
     }
 
@@ -344,16 +338,17 @@ public class BuildCategoriesTask : IScheduledTask
     /// Resolves the member ids a Managed Collection should hold for its source —
     /// the single place the adapter resolves BoxSet membership: the Category's
     /// current Matches for a category source, or the Seed's ranked members for a
-    /// Recommendation Collection. Returns null when the source does not resolve —
-    /// its Category was removed from configuration, or its Seed aged out of the
-    /// current plan — so callers can freeze the collection instead of
-    /// synchronizing an empty membership over it.
+    /// Recommendation Collection. Callers pass the Category they already resolved
+    /// when they have one; with none, the Category is looked up by name. Returns
+    /// null when the source does not resolve — its Category was removed from
+    /// configuration, or its Seed aged out of the current plan — so callers can
+    /// freeze the collection instead of synchronizing an empty membership over it.
     /// </summary>
-    private IReadOnlyList<Guid>? ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
+    private IReadOnlyList<Guid>? ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context, CategoryDefinition? category)
     {
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            var category = FindCategory(context.Categories, managed.Source.Name);
+            category ??= FindCategory(context.Categories, managed.Source.Name);
             if (category is null)
             {
                 return null;

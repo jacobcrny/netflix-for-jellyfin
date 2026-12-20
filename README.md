@@ -53,7 +53,7 @@ Three settings on the plugin settings page control the feature:
 - **Seed count**: how many of the most recently Watched items seed collections (default: 5).
 - **Lookback window**: only items Watched within this many days can seed (default: 30).
 
-Seeds that age out of the window become Orphaned Collections (see below).
+The Managed Collections built from Seeds that age out of the window become Orphaned Collections (see below).
 
 ## Managed Collections: ownership and cleanup
 
