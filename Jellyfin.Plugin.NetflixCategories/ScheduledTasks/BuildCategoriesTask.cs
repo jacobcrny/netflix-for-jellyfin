@@ -118,7 +118,7 @@ public class BuildCategoriesTask : IScheduledTask
         var context = new BuildContext(snapshots, seedPlans, boxesetsById, configuration, now);
         var categorySnapshots = categories
             .Where(category => !string.IsNullOrWhiteSpace(category.Name))
-            .Select(category => new CategorySnapshot(category.Name, category.Enabled, ToRule(category)))
+            .Select(category => new CategorySnapshot(category.Name, category.Enabled, CategoryRuleTranslation.Translate(category)))
             .ToList();
         var collectionSnapshots = existingBoxesets
             .Select(boxset => new CollectionSnapshot(boxset.Id, boxset.Name))
@@ -719,17 +719,4 @@ public class BuildCategoriesTask : IScheduledTask
 
         return _libraryManager.GetPeopleNamesByItems(items.Select(item => item.Id).ToList(), []);
     }
-
-    private static CategoryRule ToRule(CategoryDefinition category) => new(
-        category.ItemType,
-        category.Genres,
-        category.Tags,
-        category.MaxAgeDays,
-        category.MinCommunityRating,
-        category.SortBy,
-        category.ExcludeGenres,
-        category.ExcludeTags,
-        category.YearMin,
-        category.YearMax,
-        category.UnwatchedOnly);
 }
