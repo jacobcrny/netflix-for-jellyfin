@@ -65,33 +65,43 @@ public static class RecommendationPlanner
             return [];
         }
 
-        // Materialize once: the candidate pool is enumerated per Seed below.
-        // Names are stripped of trailing provider-ID metadata suffixes ("{tvdb-…}",
-        // "{tmdb-…}", "{imdb-…}") in this input pass, so Seed dedup, collection
-        // names, and member tie-breaks all see one clean name per title.
-        var allItems = items.Select(CleanProviderIdSuffixes).ToList();
+        // Materialize once: every sweep below reads this list, never the lazy
+        // input. One sweep picks the Seeds; one sweep derives the member pool;
+        // each plan then ranks the pool against its Seed. Names are stripped of
+        // trailing provider-ID metadata suffixes ("{tvdb-…}", "{tmdb-…}",
+        // "{imdb-…}") in this input pass, so Seed dedup, collection names, and
+        // member tie-breaks all see one clean name per title.
+        var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
 
-        var seeds = SelectSeeds(allItems, settings, now);
+        var seeds = SelectSeeds(snapshot, settings, now);
         var seedIds = seeds.Select(seed => seed.Id).ToHashSet();
 
         // Members exclude Watched items and every Seed — not just the collection's
         // own Seed, so no Recommendation Collection ever recommends a title the
         // household already Watched or a title that grounds another one.
-        var candidates = allItems
+        var candidates = snapshot
             .Where(item => !item.Watched && !seedIds.Contains(item.Id))
             .ToList();
 
         var cap = MemberCap.Clamp(maxItemsPerCategory);
 
         return seeds
-            .Select(seed => new RecommendationCollectionPlan(
-                seed.Id,
-                seed.Name,
-                seed.LastPlayed!.Value,
-                CollectionSource.RecommendationCollectionName(seed.Name),
-                RankMembers(seed, candidates, cap).Select(item => item.Id).ToList()))
+            .Select(seed => PlanForSeed(seed, candidates, cap))
             .ToList();
     }
+
+    /// <summary>
+    /// Builds one Recommendation Collection plan for a Seed: the collection name
+    /// from the single formatter, plus the Seed's similarity-ranked, capped
+    /// member ids.
+    /// </summary>
+    private static RecommendationCollectionPlan PlanForSeed(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap) =>
+        new(
+            seed.Id,
+            seed.Name,
+            seed.LastPlayed!.Value,
+            CollectionSource.RecommendationCollectionName(seed.Name),
+            RankMembers(seed, candidates, cap).Select(item => item.Id).ToList());
 
     /// <summary>
     /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
