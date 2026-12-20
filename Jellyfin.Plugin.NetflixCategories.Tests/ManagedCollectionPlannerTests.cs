@@ -13,7 +13,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// </summary>
 public class ManagedCollectionPlannerTests
 {
-    private static CategorySnapshot Category(string name, bool enabled = true) => new(name, enabled);
+    private static CategorySnapshot Category(string name, bool enabled = true, CategoryRule? rule = null) => new(name, enabled, rule);
+
+    private static CategoryRule Rule(string genres = "Horror") => new(
+        "Both", [genres], [], null, null, "CommunityRating", [], [], null, null);
 
     private static CollectionSnapshot Collection(string name, Guid? id = null) => new(id ?? Guid.NewGuid(), name);
 
@@ -584,6 +587,60 @@ public class ManagedCollectionPlannerTests
         Assert.Equal(ManagedCollectionOutcome.Create, created.Outcome);
         Assert.Null(created.CollectionId);
         Assert.Equal("Because You Watched Severance", created.CollectionName);
+    }
+
+    // ---- Rule stamping: plans carry membership truth ----
+
+    [Fact]
+    public void Plan_CarriesTheCategoryRuleOntoMembershipPlans()
+    {
+        // Create and sync-Keep are the two plans that direct membership
+        // computation; each carries the Category's rule, so the adapter computes
+        // membership from the plan instead of re-deriving the Category by name
+        // matching (issue #26).
+        var rule = Rule();
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var keep = Plan(registry, [Category("Horror", rule: rule)], [collection]).Single();
+        Assert.Equal(ManagedCollectionKeepIntent.Sync, keep.KeepIntent);
+        Assert.Equal(rule, keep.Rule);
+
+        var create = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: rule)], []).Single();
+        Assert.Equal(ManagedCollectionOutcome.Create, create.Outcome);
+        Assert.Equal(rule, create.Rule);
+    }
+
+    [Fact]
+    public void Plan_CarriesNoRuleOntoPlansThatDoNotComputeMembership()
+    {
+        // Frozen Keeps, migration adoptions, and Deletes never compute
+        // membership, so they carry no rule. Seed sources carry no rule either —
+        // a Recommendation Collection's members ride its
+        // RecommendationCollectionPlan.
+        var rule = Rule();
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var frozen = Plan(registry, [Category("Horror", enabled: false, rule: rule)], [collection]).Single();
+        Assert.Equal(ManagedCollectionKeepIntent.Freeze, frozen.KeepIntent);
+        Assert.Null(frozen.Rule);
+
+        var legacy = Collection("Netflix - Drama");
+        var renameAdopt = Plan(ProvenanceRegistry.Empty, [Category("Drama", rule: rule)], [legacy]).Single();
+        Assert.Equal(ManagedCollectionOutcome.RenameAdopt, renameAdopt.Outcome);
+        Assert.Null(renameAdopt.Rule);
+
+        var exact = Collection("Drama");
+        var adopt = Plan(ProvenanceRegistry.Empty, [Category("Drama", rule: rule)], [exact]).Single();
+        Assert.Equal(ManagedCollectionOutcome.Adopt, adopt.Outcome);
+        Assert.Null(adopt.Rule);
+
+        var delete = Plan(registry, [Category("New Releases", rule: rule)], [collection]).Single(item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Null(delete.Rule);
+
+        var seedCreate = Plan(ProvenanceRegistry.Empty, [], [], [SeedPlan("Severance")]).Single();
+        Assert.Null(seedCreate.Rule);
     }
 
     // ---- Hand-made collection safety ----

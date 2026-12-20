@@ -36,6 +36,13 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// by the global orphan-cleanup toggle (ticket #11), not by the planner.
 /// </para>
 /// <para>
+/// The plans carry the whole lifecycle truth. A Keep plan states its meaning via
+/// <see cref="ManagedCollectionPlan.KeepIntent"/> (sync or freeze), and a plan
+/// that directs membership computation — a Category Create or a sync Keep —
+/// carries the Category's rule stamped from its <see cref="CategorySnapshot"/>.
+/// The adapter executes the plans; it re-derives nothing.
+/// </para>
+/// <para>
 /// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
 /// renamed — only kept, created, or deleted. A Seed whose plan has zero matching
 /// candidates yields no Create plan (empty-Seed suppression, issue #16 / ADR 0001):
@@ -95,7 +102,10 @@ public static class ManagedCollectionPlanner
                 // freezes (issue #26 — the adapter executes, it does not re-derive).
                 claimed.Add(registered.Id);
                 var intent = category.Enabled ? ManagedCollectionKeepIntent.Sync : ManagedCollectionKeepIntent.Freeze;
-                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source, intent));
+                // The rule rides only the sync keep: a frozen collection is never
+                // synchronized, so it computes no membership.
+                var rule = category.Enabled ? category.Rule : null;
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source, intent, rule));
                 continue;
             }
 
@@ -136,8 +146,9 @@ public static class ManagedCollectionPlanner
             }
 
             // Enabled Category with no collection to adopt (or a stale registration
-            // whose collection is gone): create fresh.
-            plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source));
+            // whose collection is gone): create fresh. The Create plan carries the
+            // Category's rule — creating resolves the source's current membership.
+            plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source, null, category.Rule));
         }
 
         if (recommendationsEnabled)
