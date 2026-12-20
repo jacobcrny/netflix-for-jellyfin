@@ -7,9 +7,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// Categories + existing collections + Seed plans in, one five-outcome plan out.
 /// Covers all five outcomes (keep, delete, rename-adopt, adopt, create), the
 /// 1.2.1 migration rules (exact-name adopt, legacy rename-adopt, create fresh),
-/// the frozen Disabled Category semantics, registry-only ownership, and the
-/// hand-made collection safety guarantees. Pure snapshots only — no Jellyfin
-/// types or mocks are involved.
+/// the frozen Disabled Category semantics, empty-Seed suppression, the Keep
+/// sync-vs-freeze intent, rule stamping onto membership plans, registry-only
+/// ownership, and the hand-made collection safety guarantees. Pure snapshots
+/// only — no Jellyfin types or mocks are involved.
 /// </summary>
 public class ManagedCollectionPlannerTests
 {
@@ -690,6 +691,23 @@ public class ManagedCollectionPlannerTests
         Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
         var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
         Assert.Equal(ManagedCollectionOutcome.Create, horror.Outcome);
+    }
+
+    // ---- Emptied configuration ----
+
+    [Fact]
+    public void Plan_TreatsAnEmptiedCategoryListAsNoCategories()
+    {
+        // The default catalog is not resurrected (issue #26): an emptied
+        // configuration plans no Category collections, and the registered ones
+        // are Orphaned Collections — cleanup executes per the global toggle.
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [], [collection]);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(collection.Id, delete.CollectionId);
     }
 
     // ---- Ordering and claiming ----

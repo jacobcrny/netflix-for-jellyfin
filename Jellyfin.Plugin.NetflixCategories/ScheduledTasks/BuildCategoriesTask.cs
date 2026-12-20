@@ -19,7 +19,9 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// <summary>
 /// Scheduled task that builds Netflix-like Jellyfin collections. Thin adapter: queries
 /// the library, maps items to engine snapshots, delegates selection to the
-/// <see cref="CategoryEngine"/>, and applies its decisions through the Jellyfin APIs.
+/// <see cref="CategoryEngine"/>, and applies the planners' lifecycle plans through
+/// the Jellyfin APIs. The plans carry the lifecycle decisions — sync, freeze, and
+/// empty-Seed suppression — so the adapter executes them and decides nothing.
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
@@ -60,7 +62,19 @@ public class BuildCategoriesTask : IScheduledTask
     public async Task ExecuteAsync(IProgress<double> progress, CancellationToken cancellationToken)
     {
         var configuration = Plugin.Instance?.Configuration ?? new PluginConfiguration();
-        var categories = configuration.Categories.Length == 0 ? CategoryDefinition.GetDefaults() : configuration.Categories;
+
+        // One reference time per run: every planner and every membership
+        // computation below reads this pinned instant, so a run's Random
+        // reshuffles and age filters share one "now" and the run is
+        // reproducible (issue #26). The planners stay pure — they receive
+        // "now", they never read a clock.
+        var now = DateTime.UtcNow;
+
+        // An emptied Categories list is honored as configured (issue #26): it
+        // plans no Category collections and the registered ones become
+        // Orphaned Collections — cleanup executes per the EnableOrphanCleanup
+        // toggle. The default catalog is not resurrected inside the adapter.
+        var categories = configuration.Categories;
 
         _logger.LogInformation("Building {Count} Netflix Categories collections", categories.Length);
 
@@ -97,14 +111,14 @@ public class BuildCategoriesTask : IScheduledTask
                 snapshots,
                 new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
                 configuration.MaxItemsPerCategory,
-                DateTime.UtcNow)
+                now)
             : [];
         _logger.LogInformation("Planning {Count} Recommendation Collections", seedPlans.Count);
 
-        var context = new BuildContext(categories, snapshots, seedPlans, boxesetsById, configuration);
+        var context = new BuildContext(snapshots, seedPlans, boxesetsById, configuration, now);
         var categorySnapshots = categories
             .Where(category => !string.IsNullOrWhiteSpace(category.Name))
-            .Select(category => new CategorySnapshot(category.Name, category.Enabled))
+            .Select(category => new CategorySnapshot(category.Name, category.Enabled, ToRule(category)))
             .ToList();
         var collectionSnapshots = existingBoxesets
             .Select(boxset => new CollectionSnapshot(boxset.Id, boxset.Name))
@@ -137,22 +151,28 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Per-run state shared while applying the lifecycle plan.
+    /// Per-run state shared while applying the lifecycle plan: the library
+    /// snapshot, the current Seed plans, the collections by id, the
+    /// configuration, and the run's single pinned reference time — every
+    /// membership computation in the run reads <see cref="Now"/>, so one run
+    /// shares one "now" (issue #26).
     /// </summary>
     private sealed record BuildContext(
-        CategoryDefinition[] Categories,
         List<ItemSnapshot> Snapshots,
         IReadOnlyList<RecommendationCollectionPlan> SeedPlans,
         Dictionary<Guid, BoxSet> BoxesetsById,
-        PluginConfiguration Configuration);
+        PluginConfiguration Configuration,
+        DateTime Now);
 
     /// <summary>
     /// Applies one planned lifecycle action and returns the updated registry:
     /// rename-adopt and adopt register existing collections, create registers the
-    /// new collection, keep re-records the registration (and syncs membership only
-    /// while the source is active), and delete removes the collection and drops
-    /// its registry entry when orphan cleanup is enabled (ticket #11 executes
-    /// Orphaned Collection cleanup behind the EnableOrphanCleanup toggle).
+    /// new collection, keep re-records the registration — syncing membership only
+    /// when the plan states Sync intent — and delete removes the collection and
+    /// drops its registry entry when orphan cleanup is enabled (ticket #11
+    /// executes Orphaned Collection cleanup behind the EnableOrphanCleanup
+    /// toggle). The plans carry the lifecycle decisions; this adapter executes
+    /// them and re-derives nothing.
     /// </summary>
     private Task<ProvenanceRegistry> ApplyPlanAsync(
         ManagedCollectionPlan managed,
@@ -217,9 +237,10 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <summary>
     /// Create: creates a fresh Managed Collection for the source's current
-    /// membership and registers it. A Seed whose BYW plan has zero matching
-    /// unwatched candidates is suppressed instead of created — see the guard
-    /// below.
+    /// membership and registers it. Empty-Seed suppression is the planner's
+    /// decision (issue #16, ADR 0001): a Seed with zero matching candidates
+    /// yields no Create plan, so every Create plan reaching here carries the
+    /// membership to materialize.
     /// </summary>
     private async Task<ProvenanceRegistry> ApplyCreateAsync(
         ManagedCollectionPlan managed,
@@ -227,22 +248,7 @@ public class BuildCategoriesTask : IScheduledTask
         ProvenanceRegistry registry,
         CancellationToken cancellationToken)
     {
-        var memberIds = ResolveMemberIds(managed, context, null) ?? [];
-
-        // A Seed with no matching unwatched candidates gets no collection yet:
-        // an empty BoxSet would register an entry Jellyfin hides from every
-        // hierarchy view and run the external poster chain for a collection
-        // nobody can see. Absence from the registry IS the suppressed state —
-        // the planner keeps emitting the Create plan, and the ordinary Create
-        // path runs on a later run as soon as a candidate appears. Registered
-        // collections that later empty out are untouched (Keep path); Category
-        // sources are unaffected — an empty Category collection is a visible,
-        // deliberate statement that the rule matches nothing today.
-        if (managed.Source.Kind == CollectionSourceKind.Seed && memberIds.Count == 0)
-        {
-            _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} has no matching unwatched candidates yet; suppressing the empty collection", managed.CollectionName, managed.Source.SeedId);
-            return registry;
-        }
+        var memberIds = ResolveMemberIds(managed, context);
 
         var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
         {
@@ -270,12 +276,13 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Keep: re-records the registration, synchronizing membership only while the
-    /// source is active — an enabled Category, or a Seed present in the current
-    /// plan. A Disabled Category's Managed Collection stays frozen and untouched;
-    /// a Recommendation Collection whose Seed item was deleted from the library
-    /// stays frozen too — never synchronized — but its poster is still resolved
-    /// through the external fallback chain.
+    /// Keep: re-records the registration. The plan states what the keep means —
+    /// the adapter executes, it does not re-derive: a Sync plan aligns
+    /// membership with the source's current state; a Freeze plan is never
+    /// synchronized. A frozen Recommendation Collection (its Seed item was
+    /// deleted from the library) still has its poster resolved through the
+    /// external fallback chain and its registration re-recorded; a Disabled
+    /// Category's collection is left untouched in every way.
     /// </summary>
     private async Task<ProvenanceRegistry> ApplyKeepAsync(
         ManagedCollectionPlan managed,
@@ -284,40 +291,31 @@ public class BuildCategoriesTask : IScheduledTask
         CancellationToken cancellationToken)
     {
         var collection = context.BoxesetsById[managed.CollectionId!.Value];
-        CategoryDefinition? category = null;
-        if (managed.Source.Kind == CollectionSourceKind.Category)
-        {
-            category = FindCategory(context.Categories, managed.Source.Name);
-            if (category is null || !category.Enabled)
-            {
-                // A Disabled Category is frozen: its Managed Collection is
-                // neither synchronized nor touched in any way.
-                _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
-                return registry;
-            }
-        }
 
-        var memberIds = ResolveMemberIds(managed, context, category);
-        if (memberIds is null)
+        if (managed.KeepIntent != ManagedCollectionKeepIntent.Sync)
         {
-            // A Seed source whose membership no longer resolves is a frozen
-            // collection: the planner only emits this Keep when the Seed item is
-            // absent from the library (deleted), so there are no members left to
-            // recompute from — mirroring the Disabled-Category freeze. The poster
-            // is still resolved (the registry carries the Seed's provider id),
-            // and the registration is re-recorded.
+            // Fail-safe: only an explicit Sync plan synchronizes. The planner
+            // states the intent on every Keep, so this branch is the Freeze
+            // decision the plan made — not a state re-derived at execution.
             if (managed.Source.Kind == CollectionSourceKind.Seed)
             {
+                // A Recommendation Collection whose Seed item was deleted from
+                // the library stays frozen: there is no Seed left to recompute
+                // members from — mirroring the Disabled-Category freeze. The
+                // poster is still resolved (the registry carries the Seed's
+                // provider id), and the registration is re-recorded.
                 _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} is gone from the library; keeping the collection frozen", collection.Name, managed.Source.SeedId);
                 await EnsureSeedPosterImageAsync(collection, managed.Source, context.Configuration, cancellationToken).ConfigureAwait(false);
                 return registry.With(collection.Id, managed.Source);
             }
 
-            // Defensive: the gate above resolved the Category, so a Category
-            // source always resolves its membership here.
+            // A Disabled Category is frozen: its Managed Collection is
+            // neither synchronized nor touched in any way.
+            _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
             return registry;
         }
 
+        var memberIds = ResolveMemberIds(managed, context);
         await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
         // Category collections carry their category tile; Recommendation
         // Collections (Seed sources) carry their Seed's poster, falling back
@@ -325,7 +323,7 @@ public class BuildCategoriesTask : IScheduledTask
         // resolves.
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(category!.Name), cancellationToken).ConfigureAwait(false);
+            await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -385,27 +383,23 @@ public class BuildCategoriesTask : IScheduledTask
     /// Resolves the member ids a Managed Collection should hold for its source —
     /// the single place the adapter resolves BoxSet membership: the Category's
     /// current Matches for a category source, or the Seed's ranked members for a
-    /// Recommendation Collection. Callers pass the Category they already resolved
-    /// when they have one; with none, the Category is looked up by name. Returns
-    /// null when the source does not resolve — its Category was removed from
-    /// configuration, or its Seed aged out of the current plan — so callers can
-    /// freeze the collection instead of synchronizing an empty membership over it.
+    /// Recommendation Collection. Called only for plans that direct membership
+    /// computation (a Category Create or a sync Keep), where the planner
+    /// guarantees the stamped rule and the Seed's presence in the current plan.
     /// </summary>
-    private IReadOnlyList<Guid>? ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context, CategoryDefinition? category)
+    private IReadOnlyList<Guid> ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
     {
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            category ??= FindCategory(context.Categories, managed.Source.Name);
-            if (category is null)
-            {
-                return null;
-            }
-
-            var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
+            // The planner stamps the rule onto every plan that directs membership
+            // computation, so a category source always resolves here.
+            var matches = CategoryEngine.SelectMatches(context.Snapshots, managed.Rule!, context.Configuration.MaxItemsPerCategory, context.Now);
             return matches.Select(item => item.Id).ToList();
         }
 
-        return context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId)?.MemberIds;
+        // The planner only emits a Create or a sync Keep for a Seed that is in
+        // the current plan, so the Seed's ranked members always resolve here.
+        return context.SeedPlans.First(seedPlan => seedPlan.SeedId == managed.Source.SeedId).MemberIds;
     }
 
     /// <summary>
@@ -435,9 +429,6 @@ public class BuildCategoriesTask : IScheduledTask
 
         return pruned;
     }
-
-    private static CategoryDefinition? FindCategory(CategoryDefinition[] categories, string name) =>
-        categories.FirstOrDefault(category => string.Equals(category.Name.Trim(), name, StringComparison.OrdinalIgnoreCase));
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
