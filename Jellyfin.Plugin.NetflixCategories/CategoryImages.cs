@@ -12,6 +12,13 @@ public static class CategoryImages
 
     public const int Height = 935;
 
+    /// <summary>
+    /// Fallback image key: the tile applied when a Managed Collection has no
+    /// dedicated category artwork — including Recommendation Collections whose
+    /// Seed poster cannot be resolved.
+    /// </summary>
+    public const string DefaultImageKey = "default";
+
     private static readonly Dictionary<string, string> ByCategoryName = new(StringComparer.OrdinalIgnoreCase)
     {
         ["New Releases"] = "new-releases",
@@ -42,7 +49,7 @@ public static class CategoryImages
             return key;
         }
 
-        return "default";
+        return DefaultImageKey;
     }
 
     /// <summary>

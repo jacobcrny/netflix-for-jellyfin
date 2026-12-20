@@ -6,5 +6,6 @@ artifacts/
 *.user
 TestResults/
 tools/.picked.json
+tools/.candidates/
 __pycache__/
 *.pyc

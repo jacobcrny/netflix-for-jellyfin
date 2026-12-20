@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.NetflixCategories.Engine;
 using MediaBrowser.Model.Plugins;
 
 namespace Jellyfin.Plugin.NetflixCategories.Configuration;
@@ -13,19 +14,69 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the maximum number of items in each generated collection.
+    /// Gets or sets the maximum number of items in each generated collection. Defaults to
+    /// <see cref="ConfigurationDefaults.DefaultMaxItemsPerCategory"/>.
     /// </summary>
-    public int MaxItemsPerCategory { get; set; } = 50;
-
-    /// <summary>
-    /// Gets or sets the collection name prefix.
-    /// </summary>
-    public string CollectionPrefix { get; set; } = "Netflix - ";
+    public int MaxItemsPerCategory { get; set; } = ConfigurationDefaults.DefaultMaxItemsPerCategory;
 
     /// <summary>
     /// Gets or sets the configured categories.
     /// </summary>
     public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();
+
+    /// <summary>
+    /// Gets or sets a value indicating whether "Because You Watched" Recommendation Collections are built. Defaults to
+    /// <see langword="true"/>; configurations predating this field keep the feature on.
+    /// </summary>
+    public bool EnableRecommendationCollections { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets how many of the most recently Watched items seed Recommendation Collections. Defaults to
+    /// <see cref="RecommendationSettings.DefaultSeedCount"/>; configurations predating this field keep the default.
+    /// </summary>
+    public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;
+
+    /// <summary>
+    /// Gets or sets the size of the Seed lookback window, in days: only items Watched within the window can seed a
+    /// Recommendation Collection. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
+    /// predating this field keep the default.
+    /// </summary>
+    public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether Orphaned Collections — Managed Collections whose Category was removed
+    /// from configuration or whose Seed aged out of the lookback window — are deleted during runs. Defaults to
+    /// <see langword="true"/>; configurations predating this field keep cleanup on. When off, Orphaned Collections
+    /// are still planned and logged, but nothing is deleted.
+    /// </summary>
+    public bool EnableOrphanCleanup { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets the optional TMDB API key used to fetch posters for Recommendation Collections whose Seed
+    /// poster cannot be resolved locally. Defaults to the empty string (source skipped); configurations predating
+    /// this field keep the source skipped. The key is never logged or committed.
+    /// </summary>
+    public string TmdbApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets the shared upper bound the Max Items Per Category input reflects: the settings page
+    /// reads this instead of restating the number. Computed from the shared member cap — served
+    /// read-only with the configuration for the page; never user-editable, never persisted.
+    /// </summary>
+    public int MaxItemsPerCategoryCap => MemberCap.Max;
+
+    /// <summary>
+    /// Gets the shared upper bound the Recommendation seeds input reflects. Served read-only with
+    /// the configuration for the settings page; never user-editable, never persisted.
+    /// </summary>
+    public int RecommendationSeedCountCap => ConfigurationDefaults.MaxSeedCount;
+
+    /// <summary>
+    /// Gets the shared upper bound the Recommendation lookback-days input reflects. Served
+    /// read-only with the configuration for the settings page; never user-editable, never
+    /// persisted. The engine enforces only the lower bound (at least one day).
+    /// </summary>
+    public int RecommendationLookbackDaysCap => ConfigurationDefaults.MaxLookbackDays;
 }
 
 /// <summary>
@@ -49,6 +100,40 @@ public class CategoryDefinition
     public float? MinCommunityRating { get; set; }
 
     public string SortBy { get; set; } = "PremiereDate";
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the Category takes part in runs.
+    /// A Disabled Category is frozen: its Managed Collection is neither synced
+    /// nor cleaned up until the Category is re-enabled or removed. Defaults to
+    /// <see langword="true"/>, so configurations predating this field keep their
+    /// current behavior.
+    /// </summary>
+    public bool Enabled { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets genres excluded from the category; items carrying any of them never match. Older configurations leave this empty.
+    /// </summary>
+    public string[] ExcludeGenres { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets tags excluded from the category; items carrying any of them never match. Older configurations leave this empty.
+    /// </summary>
+    public string[] ExcludeTags { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the earliest release year, inclusive; when set, items without a premiere date are excluded. Older configurations leave this unset.
+    /// </summary>
+    public int? YearMin { get; set; }
+
+    /// <summary>
+    /// Gets or sets the latest release year, inclusive; when set, items without a premiere date are excluded. Older configurations leave this unset.
+    /// </summary>
+    public int? YearMax { get; set; }
+
+    /// <summary>
+    /// Gets or sets a value indicating whether the category only includes items that no user has Watched yet. Defaults to false, so existing configuration keeps its current behavior.
+    /// </summary>
+    public bool UnwatchedOnly { get; set; }
 
     public static CategoryDefinition[] GetDefaults()
     {

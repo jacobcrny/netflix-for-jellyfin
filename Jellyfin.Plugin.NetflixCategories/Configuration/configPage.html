@@ -8,12 +8,7 @@
         <p>Create Netflix-like Collections such as New Releases, Trending Now, Comedies, and Binge-Worthy Shows.</p>
 
         <div class="inputContainer">
-          <input is="emby-input" type="text" id="CollectionPrefix" label="Collection name prefix" />
-          <div class="fieldDescription">Collections will be named with this prefix, for example: Netflix - Trending Now.</div>
-        </div>
-
-        <div class="inputContainer">
-          <input is="emby-input" type="number" min="1" max="500" id="MaxItemsPerCategory" label="Max items per category" />
+          <input is="emby-input" type="number" id="MaxItemsPerCategory" label="Max items per category" />
         </div>
 
         <label class="checkboxContainer">
@@ -21,9 +16,39 @@
           <span>Remove items that no longer match from managed collections</span>
         </label>
 
+        <label class="checkboxContainer">
+          <input is="emby-checkbox" type="checkbox" id="EnableOrphanCleanup" />
+          <span>Delete Orphaned Collections: managed collections whose Category was removed or whose Seed aged out</span>
+        </label>
+
+        <label class="checkboxContainer">
+          <input is="emby-checkbox" type="checkbox" id="EnableRecommendationCollections" />
+          <span>Build "Because You Watched" Recommendation Collections</span>
+        </label>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="number" id="RecommendationSeedCount" label="Recommendation seeds" />
+          <div class="fieldDescription">How many of the most recently Watched items seed a "Because You Watched" collection.</div>
+        </div>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="number" id="RecommendationLookbackDays" label="Recommendation lookback (days)" />
+          <div class="fieldDescription">Only items Watched within this many days can seed a Recommendation Collection.</div>
+        </div>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="password" id="TmdbApiKey" label="TMDB API key" />
+          <div class="fieldDescription">Optional. A TMDB API key lets Recommendation Collections fetch posters from The Movie Database when their Seed's poster cannot be resolved locally. When empty, the plugin falls back to Fanart.tv (using the installed Fanart plugin's key, when present) and then to the default tile. The key stays on this server and is never logged.</div>
+        </div>
+
+        <div class="inputContainer">
+          <div id="CategoryEnabledToggles"></div>
+          <div class="fieldDescription">Enable or disable Categories. A Disabled Category stays frozen: its Managed Collection is not synchronized and not cleaned up until the Category is re-enabled.</div>
+        </div>
+
         <div class="inputContainer">
           <textarea is="emby-textarea" id="CategoriesJson" label="Categories JSON" style="min-height: 280px; font-family: monospace;"></textarea>
-          <div class="fieldDescription">Advanced: edit category rules. ItemType can be Movie, Series, or Both. SortBy can be PremiereDate or CommunityRating.</div>
+          <div class="fieldDescription">Advanced: edit Category rules. ItemType can be Movie, Series, or Both. SortBy can be PremiereDate, CommunityRating, Alphabetical, or Random (Random reshuffles on every run). ExcludeGenres and ExcludeTags drop items carrying those genres or tags. YearMin and YearMax restrict a Category to a release-year window, e.g. 1990-1999 for a 1990s Category; when a window is set, items without a release year are excluded. Each Category has an Enabled flag (default true). UnwatchedOnly: set to true on a Category to only include items that no user has Watched yet.</div>
         </div>
 
         <div>
@@ -38,15 +63,90 @@
     (function () {
       const pluginId = 'f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656';
 
+      // Reflects a numeric input's value and upper bound straight from the served
+      // configuration: the page restates no default or cap of its own — the caps
+      // ride along as read-only properties of the plugin configuration, and the
+      // engine enforces the lower bounds.
+      function reflectNumber(input, value, cap) {
+        input.value = value;
+        if (typeof cap === 'number') {
+          input.max = cap;
+        }
+      }
+
+      // Reads a numeric input back on submit; an unparseable field keeps the
+      // served configuration value instead of resetting to a literal default.
+      function readNumber(input, served) {
+        const parsed = parseInt(input.value, 10);
+        return Number.isNaN(parsed) ? served : parsed;
+      }
+
+      function renderCategoryToggles(categories) {
+        const container = document.querySelector('#CategoryEnabledToggles');
+        container.innerHTML = '';
+        (categories || []).forEach(function (category, index) {
+          const enabled = !category || category.Enabled !== false;
+          const label = document.createElement('label');
+          label.className = 'checkboxContainer';
+          const input = document.createElement('input', { is: 'emby-checkbox' });
+          input.type = 'checkbox';
+          input.checked = enabled;
+          input.addEventListener('change', function () {
+            label.style.opacity = input.checked ? '' : '0.55';
+            setCategoryEnabled(index, input.checked);
+          });
+          const text = document.createElement('span');
+          text.textContent = (category && category.Name) ? category.Name : '(unnamed)';
+          label.appendChild(input);
+          label.appendChild(text);
+          container.appendChild(label);
+          if (!enabled) {
+            label.style.opacity = '0.55';
+          }
+        });
+      }
+
+      function setCategoryEnabled(index, enabled) {
+        const textarea = document.querySelector('#CategoriesJson');
+        let categories;
+        try {
+          categories = JSON.parse(textarea.value || '[]');
+        } catch (error) {
+          return;
+        }
+        if (!Array.isArray(categories) || !categories[index]) {
+          return;
+        }
+        categories[index].Enabled = enabled;
+        textarea.value = JSON.stringify(categories, null, 2);
+      }
+
       document.querySelector('#NetflixCategoriesConfigPage').addEventListener('pageshow', function () {
         Dashboard.showLoadingMsg();
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          document.querySelector('#CollectionPrefix').value = config.CollectionPrefix || 'Netflix - ';
-          document.querySelector('#MaxItemsPerCategory').value = config.MaxItemsPerCategory || 50;
+          reflectNumber(document.querySelector('#MaxItemsPerCategory'), config.MaxItemsPerCategory, config.MaxItemsPerCategoryCap);
           document.querySelector('#RemoveItemsThatNoLongerMatch').checked = config.RemoveItemsThatNoLongerMatch !== false;
+          document.querySelector('#EnableOrphanCleanup').checked = config.EnableOrphanCleanup !== false;
+          document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
+          reflectNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount, config.RecommendationSeedCountCap);
+          reflectNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays, config.RecommendationLookbackDaysCap);
+          document.querySelector('#TmdbApiKey').value = config.TmdbApiKey || '';
           document.querySelector('#CategoriesJson').value = JSON.stringify(config.Categories || [], null, 2);
+          renderCategoryToggles(config.Categories || []);
           Dashboard.hideLoadingMsg();
         });
+      });
+
+      document.querySelector('#CategoriesJson').addEventListener('input', function () {
+        let categories;
+        try {
+          categories = JSON.parse(this.value || '[]');
+        } catch (error) {
+          return;
+        }
+        if (Array.isArray(categories)) {
+          renderCategoryToggles(categories);
+        }
       });
 
       document.querySelector('#NetflixCategoriesConfigForm').addEventListener('submit', function (event) {
@@ -63,9 +163,13 @@
         }
 
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          config.CollectionPrefix = document.querySelector('#CollectionPrefix').value;
-          config.MaxItemsPerCategory = parseInt(document.querySelector('#MaxItemsPerCategory').value, 10) || 50;
+          config.MaxItemsPerCategory = readNumber(document.querySelector('#MaxItemsPerCategory'), config.MaxItemsPerCategory);
           config.RemoveItemsThatNoLongerMatch = document.querySelector('#RemoveItemsThatNoLongerMatch').checked;
+          config.EnableOrphanCleanup = document.querySelector('#EnableOrphanCleanup').checked;
+          config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;
+          config.RecommendationSeedCount = readNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount);
+          config.RecommendationLookbackDays = readNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays);
+          config.TmdbApiKey = document.querySelector('#TmdbApiKey').value.trim();
           config.Categories = categories;
 
           ApiClient.updatePluginConfiguration(pluginId, config).then(function () {

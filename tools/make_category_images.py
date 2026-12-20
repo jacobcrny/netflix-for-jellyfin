@@ -203,8 +203,8 @@ def main():
     for key, (title, top, bottom, accent) in CATEGORIES.items():
         path = out_dir / f"{key}.jpg"
         if path.exists():
-            # Real photos are fetched by fetch_category_images.py; only fill
-            # missing tiles (notably `default`) so we never clobber them.
+            # Curated photos are managed by curate_category_images.py; only
+            # fill missing tiles (notably `default`) so we never clobber them.
             print(f"keep {path.name} (already present)")
             continue
         img = render(key, title, top, bottom, accent)
