@@ -742,4 +742,41 @@ public class ManagedCollectionPlannerTests
         Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Create);
         Assert.Equal(2, plan.Count);
     }
+
+    // ---- Determinism ----
+
+    [Fact]
+    public void Plan_IsStableAcrossRepeatedRuns()
+    {
+        // The planner is clock-free and pure (issue #26): identical inputs
+        // produce identical plans. The time-sensitive decisions live at the
+        // membership seam, where the adapter pins one "now" per run — this
+        // seam never reads a clock.
+        var rule = Rule();
+        var kept = Collection("Horror");
+        var frozen = Collection("Thriller");
+        var orphaned = Collection("Drama");
+        var agedSeedCollection = Collection("Because You Watched Dark");
+        var liveSeedCollection = Collection("Because You Watched Severance");
+        var agedSeedId = Guid.NewGuid();
+        var liveSeedId = Guid.NewGuid();
+        var registry = Registry(
+            (kept.Id, CategorySource("Horror")),
+            (frozen.Id, CategorySource("Thriller")),
+            (orphaned.Id, CategorySource("Drama")),
+            (agedSeedCollection.Id, SeedSource("Dark", agedSeedId)),
+            (liveSeedCollection.Id, SeedSource("Severance", liveSeedId)));
+        var categories = new[] { Category("Horror", rule: rule), Category("Thriller", enabled: false), Category("Comedy", rule: rule) };
+        var collections = new[] { kept, frozen, orphaned, agedSeedCollection, liveSeedCollection };
+        var seeds = new[] { SeedPlan("Severance", liveSeedId) };
+
+        var first = Plan(registry, categories, collections, seeds, libraryItemIds: [agedSeedId]);
+        var second = Plan(registry, categories, collections, seeds, libraryItemIds: [agedSeedId]);
+
+        // The run spans every outcome and both Keep intents, and repeats exactly.
+        Assert.Equal(6, first.Count);
+        Assert.Contains(first, plan => plan.KeepIntent == ManagedCollectionKeepIntent.Sync);
+        Assert.Contains(first, plan => plan.KeepIntent == ManagedCollectionKeepIntent.Freeze);
+        Assert.Equal(first, second);
+    }
 }
