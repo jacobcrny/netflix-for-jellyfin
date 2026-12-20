@@ -40,7 +40,9 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <see cref="ManagedCollectionPlan.KeepIntent"/> (sync or freeze), and a plan
 /// that directs membership computation — a Category Create or a sync Keep —
 /// carries the Category's rule stamped from its <see cref="CategorySnapshot"/>.
-/// The adapter executes the plans; it re-derives nothing.
+/// The adapter executes the plans; it re-derives nothing. An enabled Category
+/// whose snapshot carries no rule breaks that invariant and fails fast here,
+/// at the seam, with an exception naming the Category.
 /// </para>
 /// <para>
 /// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
@@ -64,7 +66,7 @@ public static class ManagedCollectionPlanner
     /// Plans the lifecycle of every managed collection for one run.
     /// </summary>
     /// <param name="registry">The provenance registry; an empty registry opens the first-run migration window.</param>
-    /// <param name="categories">Snapshots of the configured Categories, in configuration order.</param>
+    /// <param name="categories">Snapshots of the configured Categories, in configuration order. An enabled Category must carry its <see cref="CategoryRule"/>: a plan that directs membership computation (a Category Create or a sync Keep) fails fast when the rule is missing. A disabled Category may carry none — it computes no membership.</param>
     /// <param name="existingCollections">Snapshots of the collections that currently exist in the library.</param>
     /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state). A Seed plan with zero members yields no plan unless its collection is already registered — empty-Seed suppression (issue #16, ADR 0001).</param>
     /// <param name="recommendationsEnabled">Whether Recommendation Collections are enabled; when false, Seed sources are out of scope.</param>
@@ -103,8 +105,10 @@ public static class ManagedCollectionPlanner
                 claimed.Add(registered.Id);
                 var intent = category.Enabled ? ManagedCollectionKeepIntent.Sync : ManagedCollectionKeepIntent.Freeze;
                 // The rule rides only the sync keep: a frozen collection is never
-                // synchronized, so it computes no membership.
-                var rule = category.Enabled ? category.Rule : null;
+                // synchronized, so it computes no membership. A sync keep directs
+                // membership, so it must carry the rule — an enabled Category
+                // without one fails fast here, at the seam.
+                var rule = category.Enabled ? RequireMembershipRule(category, name) : null;
                 plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source, intent, rule));
                 continue;
             }
@@ -147,8 +151,9 @@ public static class ManagedCollectionPlanner
 
             // Enabled Category with no collection to adopt (or a stale registration
             // whose collection is gone): create fresh. The Create plan carries the
-            // Category's rule — creating resolves the source's current membership.
-            plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source, null, category.Rule));
+            // Category's rule — creating resolves the source's current membership —
+            // and a missing rule fails fast here, at the seam.
+            plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source, null, RequireMembershipRule(category, name)));
         }
 
         if (recommendationsEnabled)
@@ -241,6 +246,21 @@ public static class ManagedCollectionPlanner
 
         return plans;
     }
+
+    /// <summary>
+    /// The rule-stamping invariant, enforced where the planner stamps a rule onto
+    /// a plan that directs membership computation (a Category Create or a sync
+    /// Keep): the plan must carry the Category's rule, because the adapter
+    /// computes membership from the stamped rule and never re-derives the
+    /// Category. An enabled <see cref="CategorySnapshot"/> with no rule breaks
+    /// that invariant — throw here, where the failure can name the Category,
+    /// instead of letting a null-rule dereference surface deep in adapter
+    /// execution. Disabled Categories never reach this helper: a frozen Keep
+    /// computes no membership and legitimately carries no rule.
+    /// </summary>
+    private static CategoryRule RequireMembershipRule(CategorySnapshot category, string categoryName) =>
+        category.Rule ?? throw new ArgumentException(
+            $"Category \"{categoryName}\" is enabled but carries no rule: a plan that directs membership computation (a Category Create or a sync Keep) must carry the Category's rule.");
 
     /// <summary>
     /// Finds the registered Category source for a Category name, preferring an

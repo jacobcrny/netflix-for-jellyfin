@@ -60,7 +60,7 @@ public class ManagedCollectionPlannerTests
         var collection = Collection("Horror");
         var registry = Registry((collection.Id, CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("Horror")], [collection]).Single();
+        var plan = Plan(registry, [Category("Horror", rule: Rule())], [collection]).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
         Assert.Equal(collection.Id, plan.CollectionId);
@@ -95,7 +95,7 @@ public class ManagedCollectionPlannerTests
             (disabled.Id, CategorySource("Horror")),
             (orphan.Id, CategorySource("Comedies")));
 
-        var plan = Plan(registry, [Category("Horror", enabled: false), Category("Dramas")], [disabled, orphan]);
+        var plan = Plan(registry, [Category("Horror", enabled: false), Category("Dramas", rule: Rule())], [disabled, orphan]);
 
         var keep = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Keep);
         Assert.Equal(disabled.Id, keep.CollectionId);
@@ -174,7 +174,7 @@ public class ManagedCollectionPlannerTests
         var collection = Collection("Horror");
         var registry = Registry((collection.Id, CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("Horror")], [collection]).Single();
+        var plan = Plan(registry, [Category("Horror", rule: Rule())], [collection]).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
         Assert.Equal(ManagedCollectionKeepIntent.Sync, plan.KeepIntent);
@@ -226,12 +226,12 @@ public class ManagedCollectionPlannerTests
     public void Plan_LeavesKeepIntentNullForNonKeepOutcomes()
     {
         // Sync-vs-freeze is a Keep concept: every other outcome carries no intent.
-        var create = Plan(ProvenanceRegistry.Empty, [Category("Horror")], []).Single();
+        var create = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: Rule())], []).Single();
         Assert.Null(create.KeepIntent);
 
         var collection = Collection("Horror");
         var registry = Registry((collection.Id, CategorySource("Horror")));
-        var delete = Plan(registry, [Category("New Releases")], [collection]).Single(item => item.Outcome == ManagedCollectionOutcome.Delete);
+        var delete = Plan(registry, [Category("New Releases", rule: Rule())], [collection]).Single(item => item.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Null(delete.KeepIntent);
     }
 
@@ -281,7 +281,7 @@ public class ManagedCollectionPlannerTests
     {
         // Skipping a collection-less Disabled Category does not disturb the rest
         // of the run: enabled Categories are still planned, in configuration order.
-        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false), Category("Dramas")], []);
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false), Category("Dramas", rule: Rule())], []);
 
         var dramas = Assert.Single(plan);
         Assert.Equal("Dramas", dramas.Source.Name);
@@ -296,7 +296,7 @@ public class ManagedCollectionPlannerTests
         var collection = Collection("Horror");
         var registry = Registry((collection.Id, CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("New Releases")], [collection]);
+        var plan = Plan(registry, [Category("New Releases", rule: Rule())], [collection]);
 
         var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Equal(collection.Id, delete.CollectionId);
@@ -328,7 +328,7 @@ public class ManagedCollectionPlannerTests
         var collectionId = Guid.NewGuid();
         var registry = Registry((collectionId, CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("New Releases")], []);
+        var plan = Plan(registry, [Category("New Releases", rule: Rule())], []);
 
         var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Equal(collectionId, delete.CollectionId);
@@ -438,7 +438,7 @@ public class ManagedCollectionPlannerTests
         var registry = Registry((registered.Id, CategorySource("Dramas")));
         var legacy = Collection("Netflix - Horror");
 
-        var plan = Plan(registry, [Category("Dramas"), Category("Horror")], [registered, legacy]);
+        var plan = Plan(registry, [Category("Dramas", rule: Rule()), Category("Horror", rule: Rule())], [registered, legacy]);
 
         Assert.DoesNotContain(plan, item => item.CollectionId == legacy.Id);
         var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
@@ -492,7 +492,7 @@ public class ManagedCollectionPlannerTests
     [Fact]
     public void Plan_CreatesAFreshCollectionWhenNoneExists()
     {
-        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], []).Single();
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: Rule())], []).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
         Assert.Null(plan.CollectionId);
@@ -505,7 +505,7 @@ public class ManagedCollectionPlannerTests
     {
         var registry = Registry((Guid.NewGuid(), CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("Horror")], []).Single();
+        var plan = Plan(registry, [Category("Horror", rule: Rule())], []).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
         Assert.Null(plan.CollectionId);
@@ -644,6 +644,32 @@ public class ManagedCollectionPlannerTests
         Assert.Null(seedCreate.Rule);
     }
 
+    [Fact]
+    public void Plan_FailsFastWhenAnEnabledCategoryWithoutARuleWouldStampASyncKeep()
+    {
+        // A sync Keep directs membership computation, so it must carry the
+        // Category's rule. An enabled Category snapshot with no rule breaks
+        // the invariant: the planner fails fast at the seam, naming the
+        // Category, instead of letting an NRE surface deep in adapter
+        // execution.
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var ex = Assert.Throws<ArgumentException>(() => Plan(registry, [Category("Horror")], [collection]));
+
+        Assert.Contains("Horror", ex.Message);
+    }
+
+    [Fact]
+    public void Plan_FailsFastWhenAnEnabledCategoryWithoutARuleWouldStampACreate()
+    {
+        // A Create directs membership computation the same way: a rule-less
+        // enabled Category fails fast at the seam, naming the Category.
+        var ex = Assert.Throws<ArgumentException>(() => Plan(ProvenanceRegistry.Empty, [Category("Dramas")], []));
+
+        Assert.Contains("Dramas", ex.Message);
+    }
+
     // ---- Hand-made collection safety ----
 
     [Fact]
@@ -656,7 +682,7 @@ public class ManagedCollectionPlannerTests
         var handMade = Collection("Horror");
         var registry = Registry((registered.Id, CategorySource("Horror")));
 
-        var plan = Plan(registry, [Category("Dramas")], [registered, handMade]);
+        var plan = Plan(registry, [Category("Dramas", rule: Rule())], [registered, handMade]);
 
         var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Equal(registered.Id, delete.CollectionId);
@@ -670,7 +696,7 @@ public class ManagedCollectionPlannerTests
         // adopted, renamed, or planned at all.
         var handMade = Collection("Family Movie Night");
 
-        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror")], [handMade]);
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: Rule())], [handMade]);
 
         Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
         var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
@@ -686,7 +712,7 @@ public class ManagedCollectionPlannerTests
         var registry = Registry((registered.Id, CategorySource("Dramas")));
         var handMade = Collection("Horror");
 
-        var plan = Plan(registry, [Category("Dramas"), Category("Horror")], [registered, handMade]);
+        var plan = Plan(registry, [Category("Dramas", rule: Rule()), Category("Horror", rule: Rule())], [registered, handMade]);
 
         Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
         var horror = Assert.Single(plan, item => item.Source.Name == "Horror");
@@ -715,7 +741,7 @@ public class ManagedCollectionPlannerTests
     [Fact]
     public void Plan_ListsCategoryPlansInConfigurationOrder()
     {
-        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror"), Category("Dramas"), Category("Comedies")], []);
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: Rule()), Category("Dramas", rule: Rule()), Category("Comedies", rule: Rule())], []);
 
         Assert.Equal(["Horror", "Dramas", "Comedies"], plan.Select(item => item.Source.Name));
         Assert.All(plan, item => Assert.Equal(ManagedCollectionOutcome.Create, item.Outcome));
@@ -724,7 +750,7 @@ public class ManagedCollectionPlannerTests
     [Fact]
     public void Plan_SkipsUnnamedCategories()
     {
-        var plan = Plan(ProvenanceRegistry.Empty, [Category(""), Category("  "), Category("Horror")], []);
+        var plan = Plan(ProvenanceRegistry.Empty, [Category(""), Category("  "), Category("Horror", rule: Rule())], []);
 
         var horror = Assert.Single(plan);
         Assert.Equal("Horror", horror.Source.Name);
@@ -735,7 +761,7 @@ public class ManagedCollectionPlannerTests
     {
         var existing = Collection("Horror");
 
-        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror"), Category("Horror")], [existing]);
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", rule: Rule()), Category("Horror", rule: Rule())], [existing]);
 
         var adopt = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Adopt);
         Assert.Equal(existing.Id, adopt.CollectionId);
