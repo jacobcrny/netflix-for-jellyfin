@@ -215,7 +215,7 @@ public class BuildCategoriesTask : IScheduledTask
 
             if (kind is not null)
             {
-                snapshots.Add(new ItemSnapshot(item.Id, kind.Value, item.Genres, item.Tags, item.PremiereDate, item.DateCreated, item.CommunityRating));
+                snapshots.Add(new ItemSnapshot(item.Id, kind.Value, item.Name, item.Genres, item.Tags, item.PremiereDate, item.DateCreated, item.CommunityRating));
             }
         }
 
@@ -228,5 +228,9 @@ public class BuildCategoriesTask : IScheduledTask
         category.Tags,
         category.MaxAgeDays,
         category.MinCommunityRating,
-        category.SortBy);
+        category.SortBy,
+        category.ExcludeGenres,
+        category.ExcludeTags,
+        category.YearMin,
+        category.YearMax);
 }

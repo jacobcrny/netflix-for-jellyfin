@@ -59,6 +59,26 @@ public class CategoryDefinition
     /// </summary>
     public bool Enabled { get; set; } = true;
 
+    /// <summary>
+    /// Gets or sets genres excluded from the category; items carrying any of them never match. Older configurations leave this empty.
+    /// </summary>
+    public string[] ExcludeGenres { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets tags excluded from the category; items carrying any of them never match. Older configurations leave this empty.
+    /// </summary>
+    public string[] ExcludeTags { get; set; } = [];
+
+    /// <summary>
+    /// Gets or sets the earliest release year, inclusive; when set, items without a premiere date are excluded. Older configurations leave this unset.
+    /// </summary>
+    public int? YearMin { get; set; }
+
+    /// <summary>
+    /// Gets or sets the latest release year, inclusive; when set, items without a premiere date are excluded. Older configurations leave this unset.
+    /// </summary>
+    public int? YearMax { get; set; }
+
     public static CategoryDefinition[] GetDefaults()
     {
         return

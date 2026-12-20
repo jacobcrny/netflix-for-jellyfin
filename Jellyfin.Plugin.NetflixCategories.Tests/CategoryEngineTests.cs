@@ -12,6 +12,7 @@ public class CategoryEngineTests
 
     private static ItemSnapshot Item(
         CategoryItemKind kind = CategoryItemKind.Movie,
+        string name = "",
         string[]? genres = null,
         string[]? tags = null,
         DateTime? premiereDate = null,
@@ -20,6 +21,7 @@ public class CategoryEngineTests
         Guid? id = null) => new(
             id ?? Guid.NewGuid(),
             kind,
+            name,
             genres ?? [],
             tags ?? [],
             premiereDate,
@@ -32,7 +34,11 @@ public class CategoryEngineTests
         string[]? tags = null,
         int? maxAgeDays = null,
         float? minRating = null,
-        string sortBy = "PremiereDate") => new(itemType, genres ?? [], tags ?? [], maxAgeDays, minRating, sortBy);
+        string sortBy = "PremiereDate",
+        string[]? excludeGenres = null,
+        string[]? excludeTags = null,
+        int? yearMin = null,
+        int? yearMax = null) => new(itemType, genres ?? [], tags ?? [], maxAgeDays, minRating, sortBy, excludeGenres ?? [], excludeTags ?? [], yearMin, yearMax);
 
     private static IReadOnlyList<Guid> SelectIds(IEnumerable<ItemSnapshot> items, CategoryRule rule, int maxItems = 500) =>
         CategoryEngine.SelectMatches(items, rule, maxItems, Now).Select(i => i.Id).ToList();
@@ -424,6 +430,208 @@ public class CategoryEngineTests
 
         var rule = Rule(itemType: "Movie", genres: ["Action"], maxAgeDays: 30, minRating: 7.0F, sortBy: "CommunityRating");
         var selected = SelectIds([tooLowRated, wrongKind, wrongGenre, tooOld, match], rule);
+
+        Assert.Equal([match.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_DropsItemWithExcludedGenre()
+    {
+        var thriller = Item(genres: ["Thriller"]);
+        var documentary = Item(genres: ["Documentary"]);
+
+        var selected = SelectIds([thriller, documentary], Rule(genres: ["Thriller"], excludeGenres: ["Documentary"]));
+
+        Assert.Equal([thriller.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_DropsItemCarryingAnyExcludedGenreEvenWithOtherGenres()
+    {
+        var item = Item(genres: ["Thriller", "Documentary"]);
+
+        var selected = SelectIds([item], Rule(genres: ["Thriller"], excludeGenres: ["Documentary"]));
+
+        Assert.Empty(selected);
+    }
+
+    [Fact]
+    public void SelectMatches_MatchesExcludedGenresCaseInsensitively()
+    {
+        var item = Item(genres: ["HORROR"]);
+
+        var selected = SelectIds([item], Rule(excludeGenres: ["horror"]));
+
+        Assert.Empty(selected);
+    }
+
+    [Fact]
+    public void SelectMatches_DropsItemWithExcludedTag()
+    {
+        var keep = Item(tags: ["Kids", "Featured"]);
+        var drop = Item(tags: ["Kids", "Archive"]);
+
+        var selected = SelectIds([keep, drop], Rule(tags: ["Kids"], excludeTags: ["Archive"]));
+
+        Assert.Equal([keep.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_MatchesExcludedTagsCaseInsensitively()
+    {
+        var item = Item(tags: ["ARCHIVE"]);
+
+        var selected = SelectIds([item], Rule(excludeTags: ["archive"]));
+
+        Assert.Empty(selected);
+    }
+
+    [Fact]
+    public void SelectMatches_KeepsItemsWhenNoExcludesAreConfigured()
+    {
+        var item = Item(genres: ["Horror"], tags: ["Kids"]);
+
+        var selected = SelectIds([item], Rule(excludeGenres: [], excludeTags: []));
+
+        Assert.Equal([item.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_KeepsOnlyItemsInsideTheYearWindow()
+    {
+        var tooOld = Item(premiereDate: new DateTime(1989, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+        var inside = Item(premiereDate: new DateTime(1995, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var tooNew = Item(premiereDate: new DateTime(2000, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var selected = SelectIds([tooOld, inside, tooNew], Rule(yearMin: 1990, yearMax: 1999));
+
+        Assert.Equal([inside.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_TreatsYearWindowBoundariesAsInclusive()
+    {
+        var atMin = Item(premiereDate: new DateTime(1990, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var atMax = Item(premiereDate: new DateTime(1999, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+        var selected = SelectIds([atMin, atMax], Rule(yearMin: 1990, yearMax: 1999));
+
+        Assert.Equal([atMax.Id, atMin.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_AppliesOnlyTheConfiguredSideOfTheYearWindow()
+    {
+        var older = Item(premiereDate: new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var recent = Item(premiereDate: new DateTime(2015, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var withMinOnly = SelectIds([older, recent], Rule(yearMin: 1990));
+        var withMaxOnly = SelectIds([older, recent], Rule(yearMax: 1999));
+
+        Assert.Equal([recent.Id], withMinOnly);
+        Assert.Equal([older.Id], withMaxOnly);
+    }
+
+    [Fact]
+    public void SelectMatches_DropsItemWithoutPremiereDateWhenYearWindowIsSet()
+    {
+        var noYear = Item(premiereDate: null, dateCreated: new DateTime(1995, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+
+        var selected = SelectIds([noYear], Rule(yearMin: 1990, yearMax: 1999));
+
+        Assert.Empty(selected);
+    }
+
+    [Fact]
+    public void SelectMatches_KeepsItemWithoutPremiereDateWhenNoYearWindowIsConfigured()
+    {
+        var noYear = Item(premiereDate: null);
+
+        var selected = SelectIds([noYear], Rule(yearMin: null, yearMax: null));
+
+        Assert.Equal([noYear.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_SortsAlphabeticallyByCaseInsensitiveName()
+    {
+        var zebra = Item(name: "zebra");
+        var apple = Item(name: "Apple");
+        var mango = Item(name: "mango");
+        var banana = Item(name: "Banana");
+
+        var selected = SelectIds([zebra, apple, mango, banana], Rule(sortBy: "Alphabetical"));
+
+        Assert.Equal([apple.Id, banana.Id, mango.Id, zebra.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_MatchesAlphabeticalSortModeCaseInsensitively()
+    {
+        var zebra = Item(name: "zebra");
+        var apple = Item(name: "Apple");
+
+        var selected = SelectIds([zebra, apple], Rule(sortBy: "alphabetical"));
+
+        Assert.Equal([apple.Id, zebra.Id], selected);
+    }
+
+    [Fact]
+    public void SelectMatches_RandomSortReshufflesAcrossRuns()
+    {
+        var items = Enumerable.Range(0, 24)
+            .Select(i => Item(name: $"Item {i:D2}", premiereDate: Now.AddDays(-i)))
+            .ToList();
+        var rule = Rule(sortBy: "Random");
+
+        // Each run happens at a distinct time; orderings must vary between runs.
+        var orderings = Enumerable.Range(0, 10)
+            .Select(run => string.Join(",", CategoryEngine.SelectMatches(items, rule, 500, Now.AddSeconds(run)).Select(i => i.Id)))
+            .ToList();
+
+        Assert.True(orderings.Distinct().Count() > 1, "Random sort produced the same ordering across runs.");
+    }
+
+    [Fact]
+    public void SelectMatches_RandomSortKeepsEveryItemAndRespectsMaxItems()
+    {
+        var items = Enumerable.Range(0, 10)
+            .Select(i => Item(name: $"Item {i:D2}"))
+            .ToList();
+        var rule = Rule(sortBy: "Random");
+
+        var selected = CategoryEngine.SelectMatches(items, rule, 4, Now);
+
+        Assert.Equal(4, selected.Count);
+        Assert.All(selected, item => Assert.Contains(items, candidate => candidate.Id == item.Id));
+    }
+
+    [Fact]
+    public void SelectMatches_RandomSortIsRepeatableWithinASingleRun()
+    {
+        var items = Enumerable.Range(0, 10)
+            .Select(i => Item(name: $"Item {i:D2}"))
+            .ToList();
+        var rule = Rule(sortBy: "Random");
+
+        var first = CategoryEngine.SelectMatches(items, rule, 500, Now).Select(i => i.Id).ToList();
+        var second = CategoryEngine.SelectMatches(items, rule, 500, Now).Select(i => i.Id).ToList();
+
+        Assert.Equal(first, second);
+    }
+
+    [Fact]
+    public void SelectMatches_AppliesExcludesAndYearWindowTogether()
+    {
+        var match = Item(genres: ["Thriller"], premiereDate: new DateTime(1995, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var excludedGenre = Item(genres: ["Thriller", "Documentary"], premiereDate: new DateTime(1994, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var excludedTag = Item(genres: ["Thriller"], tags: ["Archive"], premiereDate: new DateTime(1993, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var tooOld = Item(genres: ["Thriller"], premiereDate: new DateTime(1980, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var tooNew = Item(genres: ["Thriller"], premiereDate: new DateTime(2005, 1, 1, 0, 0, 0, DateTimeKind.Utc));
+        var noYear = Item(genres: ["Thriller"], premiereDate: null);
+
+        var rule = Rule(genres: ["Thriller"], excludeGenres: ["Documentary"], excludeTags: ["Archive"], yearMin: 1990, yearMax: 1999);
+        var selected = SelectIds([excludedGenre, excludedTag, tooOld, tooNew, noYear, match], rule);
 
         Assert.Equal([match.Id], selected);
     }
