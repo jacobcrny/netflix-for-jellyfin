@@ -32,24 +32,6 @@ internal static class FanartPosterClient
     /// </summary>
     private const string PluginConfigFileName = "Jellyfin.Plugin.Fanart.xml";
 
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
-
-    /// <summary>
-    /// Total attempts per request: one retry on transient failures (5xx,
-    /// timeout, network error). No retry on 401/403/404.
-    /// </summary>
-    private const int MaxAttempts = 2;
-
-    /// <summary>
-    /// Refuse to materialize response bodies (posters) larger than this.
-    /// </summary>
-    private const long MaxImageBytes = 10L * 1024 * 1024;
-
-    // Shared for the process lifetime: HttpClient is thread-safe and meant to
-    // be reused; per-request timeouts come from linked cancellation sources
-    // instead of the client's own timeout.
-    private static readonly HttpClient HttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
-
     /// <summary>
     /// Best-effort read of the Fanart plugin's personal API key from its
     /// configuration file. Any IO, parse, or validation failure yields null —
@@ -110,6 +92,15 @@ internal static class FanartPosterClient
     /// <returns>The poster bytes, or null when no poster resolves.</returns>
     public static async Task<byte[]?> FindPosterAsync(ProviderId? providerId, string apiKey, ILogger logger, CancellationToken cancellationToken)
     {
+        // Sanitized: never log the key or the request URL.
+        void LogRejection(int statusCode)
+        {
+            if (statusCode is 401 or 403)
+            {
+                logger.LogWarning("Fanart.tv rejected the request (HTTP {StatusCode}); skipping the Fanart.tv poster source", statusCode);
+            }
+        }
+
         try
         {
             if (!TryMapProvider(providerId, out var endpoint, out var posterProperty))
@@ -118,7 +109,7 @@ internal static class FanartPosterClient
             }
 
             var url = $"{ApiBaseUrl}/{endpoint}?api_key={apiKey}";
-            var body = await FetchAsync(url, logger, cancellationToken).ConfigureAwait(false);
+            var body = await PosterFetch.FetchAsync(url, cancellationToken, LogRejection).ConfigureAwait(false);
             if (body is null)
             {
                 return null;
@@ -160,7 +151,7 @@ internal static class FanartPosterClient
             var posterUrl = urlElement.GetString();
             return string.IsNullOrWhiteSpace(posterUrl)
                 ? null
-                : await FetchAsync(posterUrl, logger, cancellationToken).ConfigureAwait(false);
+                : await PosterFetch.FetchAsync(posterUrl, cancellationToken, LogRejection).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -198,69 +189,6 @@ internal static class FanartPosterClient
             default:
                 // A Tmdb id is not a Fanart lookup key.
                 return false;
-        }
-    }
-
-    /// <summary>
-    /// GETs a URL and returns the response body, with a per-request timeout
-    /// covering both the request and the body read, and one retry on transient
-    /// failures (5xx, timeout, network error); no retry on 401/403/404. A 401 or
-    /// 403 logs one sanitized warning — never the key, never the request URL —
-    /// and gives up. Bodies are refused when oversized or empty.
-    /// </summary>
-    private static async Task<byte[]?> FetchAsync(string url, ILogger logger, CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            // Per-request timeout via a linked source: the shared HttpClient
-            // carries no timeout of its own, so a hung request can never
-            // outlive this budget.
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
-            try
-            {
-                using var response = await HttpClient.GetAsync(url, timeout.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    var statusCode = (int)response.StatusCode;
-                    if (statusCode is 401 or 403)
-                    {
-                        // Sanitized: never log the key or the request URL.
-                        logger.LogWarning("Fanart.tv rejected the request (HTTP {StatusCode}); skipping the Fanart.tv poster source", statusCode);
-                        return null;
-                    }
-
-                    if (statusCode >= 500 && attempt < MaxAttempts)
-                    {
-                        continue;
-                    }
-
-                    return null;
-                }
-
-                if (response.Content.Headers.ContentLength > MaxImageBytes)
-                {
-                    return null;
-                }
-
-                var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-                return bytes.Length == 0 || bytes.Length > MaxImageBytes ? null : bytes;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // The per-request timeout fired, not the caller: transient.
-                if (attempt >= MaxAttempts)
-                {
-                    return null;
-                }
-            }
-            catch (HttpRequestException)
-            {
-                if (attempt >= MaxAttempts)
-                {
-                    return null;
-                }
-            }
         }
     }
 }

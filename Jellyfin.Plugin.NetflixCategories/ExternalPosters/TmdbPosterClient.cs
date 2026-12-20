@@ -32,24 +32,6 @@ internal static class TmdbPosterClient
     /// </summary>
     internal const int PosterHeight = 750;
 
-    private static readonly TimeSpan RequestTimeout = TimeSpan.FromSeconds(10);
-
-    /// <summary>
-    /// Total attempts per request: one retry on transient failures (5xx,
-    /// timeout, network error). No retry on 4xx.
-    /// </summary>
-    private const int MaxAttempts = 2;
-
-    /// <summary>
-    /// Refuse to materialize response bodies (posters) larger than this.
-    /// </summary>
-    private const long MaxImageBytes = 10L * 1024 * 1024;
-
-    // Shared for the process lifetime: HttpClient is thread-safe and meant to
-    // be reused; per-request timeouts come from linked cancellation sources
-    // instead of the client's own timeout.
-    private static readonly HttpClient HttpClient = new() { Timeout = Timeout.InfiniteTimeSpan };
-
     /// <summary>
     /// Finds a poster for a Seed: an exact <c>/find</c> lookup when the provider
     /// token is present, otherwise (or when the lookup yields nothing) a
@@ -71,7 +53,7 @@ internal static class TmdbPosterClient
 
             posterPath ??= await SearchByTitleAsync(seedTitle, apiKey, cancellationToken).ConfigureAwait(false);
 
-            return posterPath is null ? null : await FetchAsync(ImageBaseUrl + posterPath, cancellationToken).ConfigureAwait(false);
+            return posterPath is null ? null : await PosterFetch.FetchAsync(ImageBaseUrl + posterPath, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
@@ -102,7 +84,7 @@ internal static class TmdbPosterClient
         }
 
         var url = $"{ApiBaseUrl}/find/{Uri.EscapeDataString(providerId.Id)}?external_source={externalSource}&api_key={apiKey}";
-        var body = await FetchAsync(url, cancellationToken).ConfigureAwait(false);
+        var body = await PosterFetch.FetchAsync(url, cancellationToken).ConfigureAwait(false);
         if (body is null)
         {
             return null;
@@ -144,7 +126,7 @@ internal static class TmdbPosterClient
         if (hit.TryGetProperty("id", out var id) && id.ValueKind == JsonValueKind.Number)
         {
             var url = $"{ApiBaseUrl}/{mediaType}/{id.GetRawText()}/images?include_image_language=en,null&api_key={apiKey}";
-            var body = await FetchAsync(url, cancellationToken).ConfigureAwait(false);
+            var body = await PosterFetch.FetchAsync(url, cancellationToken).ConfigureAwait(false);
             if (body is not null)
             {
                 using var document = JsonDocument.Parse(body);
@@ -203,7 +185,7 @@ internal static class TmdbPosterClient
             $"{ApiBaseUrl}/search/movie?query={Uri.EscapeDataString(title)}{movieYearFilter}&api_key={apiKey}",
         })
         {
-            var body = await FetchAsync(url, cancellationToken).ConfigureAwait(false);
+            var body = await PosterFetch.FetchAsync(url, cancellationToken).ConfigureAwait(false);
             if (body is null)
             {
                 continue;
@@ -227,60 +209,5 @@ internal static class TmdbPosterClient
         }
 
         return null;
-    }
-
-    /// <summary>
-    /// GETs a URL and returns the response body, with a per-request timeout
-    /// covering both the request and the body read, and one retry on transient
-    /// failures (5xx, timeout, network error); no retry on 4xx. Bodies are
-    /// refused when oversized or empty. Never logs the URL — it embeds the API
-    /// key.
-    /// </summary>
-    private static async Task<byte[]?> FetchAsync(string url, CancellationToken cancellationToken)
-    {
-        for (var attempt = 1; ; attempt++)
-        {
-            // Per-request timeout via a linked source: the shared HttpClient
-            // carries no timeout of its own, so a hung request can never
-            // outlive this budget.
-            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            timeout.CancelAfter(RequestTimeout);
-            try
-            {
-                using var response = await HttpClient.GetAsync(url, timeout.Token).ConfigureAwait(false);
-                if (!response.IsSuccessStatusCode)
-                {
-                    if ((int)response.StatusCode >= 500 && attempt < MaxAttempts)
-                    {
-                        continue;
-                    }
-
-                    return null;
-                }
-
-                if (response.Content.Headers.ContentLength > MaxImageBytes)
-                {
-                    return null;
-                }
-
-                var bytes = await response.Content.ReadAsByteArrayAsync(timeout.Token).ConfigureAwait(false);
-                return bytes.Length == 0 || bytes.Length > MaxImageBytes ? null : bytes;
-            }
-            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-            {
-                // The per-request timeout fired, not the caller: transient.
-                if (attempt >= MaxAttempts)
-                {
-                    return null;
-                }
-            }
-            catch (HttpRequestException)
-            {
-                if (attempt >= MaxAttempts)
-                {
-                    return null;
-                }
-            }
-        }
     }
 }
