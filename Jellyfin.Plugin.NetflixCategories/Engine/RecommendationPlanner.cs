@@ -74,10 +74,10 @@ public static class RecommendationPlanner
         var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
 
         // Provider-id extraction reads the RAW names before the strip pass: the
-        // normalized token ("tvdb-466439") rides the plan so the adapter can
-        // resolve an external poster for a Seed even after the item is gone from
-        // the library. Keyed by item id; a duplicate id simply overwrites.
-        var providerIds = new Dictionary<Guid, string?>();
+        // typed provider-id rides the plan so the adapter can resolve an
+        // external poster for a Seed even after the item is gone from the
+        // library. Keyed by item id; a duplicate id simply overwrites.
+        var providerIds = new Dictionary<Guid, ProviderId?>();
         foreach (var item in items)
         {
             providerIds[item.Id] = ExtractProviderId(item.Name);
@@ -105,7 +105,7 @@ public static class RecommendationPlanner
     /// from the single formatter, the Seed's provider-id token, plus the Seed's
     /// similarity-ranked, capped member ids.
     /// </summary>
-    private static RecommendationCollectionPlan PlanForSeed(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap, string? providerId) =>
+    private static RecommendationCollectionPlan PlanForSeed(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap, ProviderId? providerId) =>
         new(
             seed.Id,
             seed.Name,
@@ -132,14 +132,15 @@ public static class RecommendationPlanner
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
 
     /// <summary>
-    /// Extracts the normalized provider-id token ("tvdb-466439") from a raw item
-    /// name's trailing provider-ID suffix; null when the name carries none. When
-    /// markers are stacked, the first one wins. The token is the inverse of the
-    /// <see cref="ProviderIdSuffix"/> strip: the provider is lower-cased and the
-    /// id trimmed, so "{tvdb - 466439}" normalizes to tvdb-466439. A marker with
-    /// an empty id yields null — there is no id to look up.
+    /// Extracts the Seed's typed provider-id from a raw item name's trailing
+    /// provider-ID suffix; null when the name carries none. When markers are
+    /// stacked, the first one wins. The marker's contents are normalized through
+    /// <see cref="ProviderId.TryParse"/> — the provider is lower-cased and the
+    /// id trimmed — so "{tvdb - 466439}" yields the same value as
+    /// "{tvdb-466439}". A marker with an empty id yields null — there is no id
+    /// to look up.
     /// </summary>
-    private static string? ExtractProviderId(string name)
+    private static ProviderId? ExtractProviderId(string name)
     {
         var suffix = ProviderIdSuffix.Match(name);
         if (!suffix.Success)
@@ -154,7 +155,9 @@ public static class RecommendationPlanner
         }
 
         var id = marker.Groups[2].Value.Trim();
-        return id.Length == 0 ? null : marker.Groups[1].Value + "-" + id;
+        return id.Length == 0 || !ProviderId.TryParse(marker.Groups[1].Value + "-" + id, out var providerId)
+            ? null
+            : providerId;
     }
 
     /// <summary>

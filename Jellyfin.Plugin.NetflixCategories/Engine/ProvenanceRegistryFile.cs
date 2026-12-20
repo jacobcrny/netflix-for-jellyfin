@@ -36,7 +36,9 @@ public static class ProvenanceRegistryFile
     /// or future-versioned file yields an empty registry (first-run behaviour);
     /// individual malformed entries — unparseable ids, unknown sources, missing
     /// names, or Seed sources without a SeedId — are skipped rather than failing
-    /// the whole load.
+    /// the whole load. A provider id that no longer matches the
+    /// <see cref="ProviderId"/> wire format loads as null: the entry's ownership
+    /// survives a corrupt poster hint.
     /// </summary>
     /// <param name="path">Full path of the registry file.</param>
     /// <returns>The loaded registry, or <see cref="ProvenanceRegistry.Empty"/> when there is nothing usable to load.</returns>
@@ -67,7 +69,10 @@ public static class ProvenanceRegistryFile
                     continue;
                 }
 
-                entries[collectionId] = new CollectionSource(kind, entry.Name, entry.SeedId, entry.ProviderId);
+                // The wire-format string on disk parses into the typed
+                // provider-id; anything unparseable loads as null.
+                ProviderId.TryParse(entry.ProviderId, out var providerId);
+                entries[collectionId] = new CollectionSource(kind, entry.Name, entry.SeedId, providerId);
             }
 
             return new ProvenanceRegistry(entries);
@@ -103,7 +108,7 @@ public static class ProvenanceRegistryFile
                     Source = entry.Value.Kind.ToString(),
                     Name = entry.Value.Name,
                     SeedId = entry.Value.SeedId,
-                    ProviderId = entry.Value.ProviderId,
+                    ProviderId = entry.Value.ProviderId?.ToWire(),
                 }),
         };
 
@@ -128,9 +133,9 @@ public static class ProvenanceRegistryFile
         public Guid? SeedId { get; set; }
 
         /// <summary>
-        /// Normalized provider-id token for a Seed source (e.g. "tvdb-466439").
-        /// Absent from registry files written before the field existed — those
-        /// load with a null provider id.
+        /// The provider-id wire format for a Seed source (see <see cref="ProviderId"/>).
+        /// Absent from registry files written before the field existed, or
+        /// unparseable — those load with a null provider id.
         /// </summary>
         public string? ProviderId { get; set; }
     }

@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Xml;
 using System.Xml.Linq;
+using Jellyfin.Plugin.NetflixCategories.Engine;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.NetflixCategories.ExternalPosters;
@@ -95,20 +96,19 @@ internal static class FanartPosterClient
     }
 
     /// <summary>
-    /// Finds a poster for a Seed from its provider id: <c>tvdb-…</c> looks up
-    /// <c>/v3/tv/{id}</c> (tvposter), <c>imdb-…</c> looks up
-    /// <c>/v3/movies/{id}</c> (movieposter). A <c>tmdb-…</c> token is not a
-    /// Fanart lookup key, and a missing provider id has no Fanart v3 fuzzy
-    /// search — both skip the source. The first English poster entry wins, else
-    /// the first entry at all. Returns the poster bytes, or null when nothing
-    /// resolves.
+    /// Finds a poster for a Seed from its provider id: a Tvdb id looks up
+    /// <c>/v3/tv/{id}</c> (tvposter), an Imdb id looks up
+    /// <c>/v3/movies/{id}</c> (movieposter). A Tmdb id is not a Fanart lookup
+    /// key, and a missing provider id has no Fanart v3 fuzzy search — both skip
+    /// the source. The first English poster entry wins, else the first entry at
+    /// all. Returns the poster bytes, or null when nothing resolves.
     /// </summary>
-    /// <param name="providerId">Normalized provider-id token (e.g. "tvdb-466439"), or null.</param>
+    /// <param name="providerId">The Seed's typed provider-id (see <see cref="ProviderId"/>), or null.</param>
     /// <param name="apiKey">The Fanart personal API key; never logged.</param>
     /// <param name="logger">Logger for the sanitized rejection warning.</param>
     /// <param name="cancellationToken">Run cancellation token.</param>
     /// <returns>The poster bytes, or null when no poster resolves.</returns>
-    public static async Task<byte[]?> FindPosterAsync(string? providerId, string apiKey, ILogger logger, CancellationToken cancellationToken)
+    public static async Task<byte[]?> FindPosterAsync(ProviderId? providerId, string apiKey, ILogger logger, CancellationToken cancellationToken)
     {
         try
         {
@@ -170,40 +170,33 @@ internal static class FanartPosterClient
     }
 
     /// <summary>
-    /// Maps a normalized provider-id token to a Fanart v3 endpoint and the
-    /// response property carrying its posters.
+    /// Maps a typed provider-id to a Fanart v3 endpoint and the response
+    /// property carrying its posters.
     /// </summary>
-    private static bool TryMapProvider(string? providerId, out string endpoint, out string posterProperty)
+    private static bool TryMapProvider(ProviderId? providerId, out string endpoint, out string posterProperty)
     {
         endpoint = string.Empty;
         posterProperty = string.Empty;
 
-        if (string.IsNullOrWhiteSpace(providerId))
+        if (providerId is null)
         {
             // Fanart v3 has no fuzzy name search: without a provider id the
             // source is skipped.
             return false;
         }
 
-        var separator = providerId.IndexOf('-');
-        if (separator <= 0 || separator == providerId.Length - 1)
+        switch (providerId.Kind)
         {
-            return false;
-        }
-
-        var id = providerId[(separator + 1)..];
-        switch (providerId[..separator])
-        {
-            case "tvdb":
-                endpoint = $"tv/{Uri.EscapeDataString(id)}";
+            case ProviderKind.Tvdb:
+                endpoint = $"tv/{Uri.EscapeDataString(providerId.Id)}";
                 posterProperty = "tvposter";
                 return true;
-            case "imdb":
-                endpoint = $"movies/{Uri.EscapeDataString(id)}";
+            case ProviderKind.Imdb:
+                endpoint = $"movies/{Uri.EscapeDataString(providerId.Id)}";
                 posterProperty = "movieposter";
                 return true;
             default:
-                // tmdb-… ids are not Fanart lookup keys.
+                // A Tmdb id is not a Fanart lookup key.
                 return false;
         }
     }

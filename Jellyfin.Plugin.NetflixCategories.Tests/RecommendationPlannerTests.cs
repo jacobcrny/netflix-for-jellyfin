@@ -397,7 +397,7 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title (2026)", plan.SeedTitle);
-        Assert.Equal("tvdb-466439", plan.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Tvdb, "466439"), plan.ProviderId);
     }
 
     [Fact]
@@ -408,7 +408,9 @@ public class RecommendationPlannerTests
 
         var plans = Plan([tmdbSeed, imdbSeed]);
 
-        Assert.Equal(["tmdb-329865", "imdb-tt0111161"], plans.Select(plan => plan.ProviderId));
+        Assert.Equal(
+            [new ProviderId(ProviderKind.Tmdb, "329865"), new ProviderId(ProviderKind.Imdb, "tt0111161")],
+            plans.Select(plan => plan.ProviderId));
     }
 
     [Fact]
@@ -422,7 +424,7 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title", plan.SeedTitle);
-        Assert.Equal("tvdb-466439", plan.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Tvdb, "466439"), plan.ProviderId);
     }
 
     [Fact]
@@ -437,7 +439,7 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title", plan.SeedTitle);
-        Assert.Equal("tmdb-329865", plan.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Tmdb, "329865"), plan.ProviderId);
     }
 
     [Fact]

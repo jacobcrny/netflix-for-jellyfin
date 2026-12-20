@@ -19,12 +19,12 @@ public class ManagedCollectionPlannerTests
 
     private static CollectionSource CategorySource(string name) => new(CollectionSourceKind.Category, name);
 
-    private static CollectionSource SeedSource(string title, Guid seedId, string? providerId = null) => new(CollectionSourceKind.Seed, title, seedId, providerId);
+    private static CollectionSource SeedSource(string title, Guid seedId, ProviderId? providerId = null) => new(CollectionSourceKind.Seed, title, seedId, providerId);
 
     private static ProvenanceRegistry Registry(params (Guid CollectionId, CollectionSource Source)[] entries) =>
         new(entries.ToDictionary(entry => entry.CollectionId, entry => entry.Source));
 
-    private static RecommendationCollectionPlan SeedPlan(string seedTitle, Guid? seedId = null, string? providerId = null)
+    private static RecommendationCollectionPlan SeedPlan(string seedTitle, Guid? seedId = null, ProviderId? providerId = null)
     {
         var id = seedId ?? Guid.NewGuid();
         return new RecommendationCollectionPlan(id, seedTitle, $"Because You Watched {seedTitle}", [], providerId);
@@ -114,12 +114,12 @@ public class ManagedCollectionPlannerTests
         // The provider id extracted by the RecommendationPlanner rides the plan
         // into the CollectionSource recorded for a created Recommendation Collection.
         var seedId = Guid.NewGuid();
-        var seedPlan = SeedPlan("Severance", seedId, "tmdb-329865");
+        var seedPlan = SeedPlan("Severance", seedId, new ProviderId(ProviderKind.Tmdb, "329865"));
 
         var plan = Plan(ProvenanceRegistry.Empty, [], [], [seedPlan]).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Create, plan.Outcome);
-        Assert.Equal("tmdb-329865", plan.Source.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Tmdb, "329865"), plan.Source.ProviderId);
     }
 
     [Fact]
@@ -130,12 +130,12 @@ public class ManagedCollectionPlannerTests
         var seedId = Guid.NewGuid();
         var collection = Collection("Because You Watched Severance");
         var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
-        var seedPlan = SeedPlan("Severance", seedId, "imdb-tt0111161");
+        var seedPlan = SeedPlan("Severance", seedId, new ProviderId(ProviderKind.Imdb, "tt0111161"));
 
         var plan = Plan(registry, [], [collection], [seedPlan], libraryItemIds: [seedId]).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
-        Assert.Equal("imdb-tt0111161", plan.Source.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Imdb, "tt0111161"), plan.Source.ProviderId);
     }
 
     [Fact]
@@ -295,12 +295,12 @@ public class ManagedCollectionPlannerTests
         // still resolve an external poster for a Seed that vanished from the library.
         var seedId = Guid.NewGuid();
         var collection = Collection("Because You Watched Severance");
-        var registry = Registry((collection.Id, SeedSource("Severance", seedId, "tvdb-466439")));
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439"))));
 
         var plan = Plan(registry, [], [collection], []).Single();
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
-        Assert.Equal("tvdb-466439", plan.Source.ProviderId);
+        Assert.Equal(new ProviderId(ProviderKind.Tvdb, "466439"), plan.Source.ProviderId);
     }
 
     [Fact]

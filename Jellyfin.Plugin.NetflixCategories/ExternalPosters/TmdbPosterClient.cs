@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Jellyfin.Plugin.NetflixCategories.Engine;
 
 namespace Jellyfin.Plugin.NetflixCategories.ExternalPosters;
 
@@ -55,17 +56,17 @@ internal static class TmdbPosterClient
     /// title+year search. Returns the poster bytes, or null when nothing
     /// resolves — the caller then falls through to the next source.
     /// </summary>
-    /// <param name="providerId">Normalized provider-id token (e.g. "tvdb-466439"), or null.</param>
+    /// <param name="providerId">The Seed's typed provider-id (see <see cref="ProviderId"/>), or null.</param>
     /// <param name="seedTitle">The Seed's display name, optionally carrying a "(YYYY)" year suffix.</param>
     /// <param name="apiKey">The configured TMDB API key; never logged.</param>
     /// <param name="cancellationToken">Run cancellation token.</param>
     /// <returns>The poster bytes, or null when no poster resolves.</returns>
-    public static async Task<byte[]?> FindPosterAsync(string? providerId, string seedTitle, string apiKey, CancellationToken cancellationToken)
+    public static async Task<byte[]?> FindPosterAsync(ProviderId? providerId, string seedTitle, string apiKey, CancellationToken cancellationToken)
     {
         try
         {
-            var posterPath = !string.IsNullOrWhiteSpace(providerId)
-                ? await FindByProviderIdAsync(providerId!, apiKey, cancellationToken).ConfigureAwait(false)
+            var posterPath = providerId is not null
+                ? await FindByProviderIdAsync(providerId, apiKey, cancellationToken).ConfigureAwait(false)
                 : null;
 
             posterPath ??= await SearchByTitleAsync(seedTitle, apiKey, cancellationToken).ConfigureAwait(false);
@@ -84,21 +85,15 @@ internal static class TmdbPosterClient
     /// movie hits over TV hits. The poster comes from the hit's dedicated images
     /// endpoint, falling back to the hit's own poster_path projection.
     /// </summary>
-    private static async Task<string?> FindByProviderIdAsync(string providerId, string apiKey, CancellationToken cancellationToken)
+    private static async Task<string?> FindByProviderIdAsync(ProviderId providerId, string apiKey, CancellationToken cancellationToken)
     {
-        // The token is normalized by the engine: "tvdb-466439", provider
-        // lower-cased, id trimmed. Map it to TMDB's external_source vocabulary.
-        var separator = providerId.IndexOf('-');
-        if (separator <= 0 || separator == providerId.Length - 1)
+        // The provider id arrives typed and normalized by the engine; map it to
+        // TMDB's external_source vocabulary, id verbatim.
+        var externalSource = providerId.Kind switch
         {
-            return null;
-        }
-
-        var externalSource = providerId[..separator] switch
-        {
-            "tvdb" => "tvdb_id",
-            "imdb" => "imdb_id",
-            "tmdb" => "tmdb_id",
+            ProviderKind.Tvdb => "tvdb_id",
+            ProviderKind.Imdb => "imdb_id",
+            ProviderKind.Tmdb => "tmdb_id",
             _ => (string?)null,
         };
         if (externalSource is null)
@@ -106,8 +101,7 @@ internal static class TmdbPosterClient
             return null;
         }
 
-        var id = providerId[(separator + 1)..];
-        var url = $"{ApiBaseUrl}/find/{Uri.EscapeDataString(id)}?external_source={externalSource}&api_key={apiKey}";
+        var url = $"{ApiBaseUrl}/find/{Uri.EscapeDataString(providerId.Id)}?external_source={externalSource}&api_key={apiKey}";
         var body = await FetchAsync(url, cancellationToken).ConfigureAwait(false);
         if (body is null)
         {
