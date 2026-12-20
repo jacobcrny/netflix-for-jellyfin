@@ -72,7 +72,7 @@ public class BuildCategoriesTask : IScheduledTask
             OrderBy = [(ItemSortBy.SortName, SortOrder.Ascending)]
         });
 
-        var watchState = ComputeWatchState(libraryItems);
+        var watchState = FetchWatchState(libraryItems);
         var personNamesByItem = ComputePersonNames(libraryItems);
         var snapshots = ToSnapshots(libraryItems, watchState, personNamesByItem);
 
@@ -660,7 +660,7 @@ public class BuildCategoriesTask : IScheduledTask
 
     private static List<ItemSnapshot> ToSnapshots(
         IEnumerable<BaseItem> items,
-        WatchState watchState,
+        WatchedState watchState,
         IReadOnlyDictionary<Guid, IReadOnlyList<string>> personNamesByItem)
     {
         var snapshots = new List<ItemSnapshot>();
@@ -696,107 +696,87 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Any-user Watched state for a build run: the ids of items at least one user has
-    /// played, plus each item's last-played timestamp (maximum across users and, for
-    /// series, across episodes) when known.
+    /// Fetches the per-user playback records for the candidate items and hands
+    /// them to the <see cref="WatchedPolicy"/>: the engine decides Watched
+    /// state, this method only fetches. Jellyfin 12.4 has no "played by any
+    /// user" query, so the adapter queries user data per user — once for the
+    /// candidate items, once for the episodes of the candidate series — and the
+    /// engine aggregates.
     /// </summary>
-    private sealed record WatchState(HashSet<Guid> WatchedIds, Dictionary<Guid, DateTime> LastPlayedById);
-
-    /// <summary>
-    /// Computes any-user Watched state for the candidate items: the ids of items at
-    /// least one user has played, plus each item's last-played timestamp — the maximum
-    /// across users and, for series, across episodes — when known. Jellyfin 12.4 has no
-    /// "played by any user" query, so play state is aggregated here: one batched
-    /// user-data query per user for the candidate items, plus an episode rollup for
-    /// series, because Jellyfin records playback on episodes rather than on the series
-    /// itself. Partial/resumable playback counts as played: once anyone in the household
-    /// has started a title, it is Watched for everyone.
-    /// </summary>
-    private WatchState ComputeWatchState(IReadOnlyList<BaseItem> items)
+    private WatchedState FetchWatchState(IReadOnlyList<BaseItem> items)
     {
-        var watched = new HashSet<Guid>();
-        var lastPlayed = new Dictionary<Guid, DateTime>();
+        var candidates = new List<WatchCandidate>();
+        foreach (var item in items)
+        {
+            var kind = item.GetBaseItemKind() switch
+            {
+                BaseItemKind.Movie => CategoryItemKind.Movie,
+                BaseItemKind.Series => CategoryItemKind.Series,
+                _ => (CategoryItemKind?)null
+            };
+
+            if (kind is not null)
+            {
+                candidates.Add(new WatchCandidate(item.Id, kind.Value));
+            }
+        }
+
         var users = _userManager.GetUsers().ToList();
         if (users.Count == 0 || items.Count == 0)
         {
-            return new WatchState(watched, lastPlayed);
+            return WatchedPolicy.Compute(candidates, [], []);
         }
 
+        var records = new List<PlaybackRecord>();
         foreach (var user in users)
         {
             foreach (var (itemId, userData) in _userDataManager.GetUserDataBatch(items, user))
             {
-                if (HasAnyPlayback(userData))
-                {
-                    watched.Add(itemId);
-                    RecordLastPlayed(lastPlayed, itemId, userData.LastPlayedDate);
-                }
+                records.Add(ToPlaybackRecord(itemId, userData));
             }
         }
 
-        var seriesIds = items
-            .Where(item => item.GetBaseItemKind() == BaseItemKind.Series)
-            .Select(item => item.Id)
+        var seriesIds = candidates
+            .Where(candidate => candidate.Kind == CategoryItemKind.Series)
+            .Select(candidate => candidate.Id)
             .ToHashSet();
 
-        if (seriesIds.Count == 0)
+        var episodeRollups = new List<EpisodeRollup>();
+        if (seriesIds.Count > 0)
         {
-            return new WatchState(watched, lastPlayed);
-        }
-
-        var episodes = _libraryManager.GetItemList(new InternalItemsQuery
-        {
-            Recursive = true,
-            IncludeItemTypes = [BaseItemKind.Episode],
-            IsVirtualItem = false
-        }).OfType<Episode>().Where(episode => seriesIds.Contains(episode.SeriesId)).ToList();
-
-        if (episodes.Count == 0)
-        {
-            return new WatchState(watched, lastPlayed);
-        }
-
-        var seriesIdByEpisodeId = episodes.ToDictionary(episode => episode.Id, episode => episode.SeriesId);
-        foreach (var user in users)
-        {
-            foreach (var (episodeId, userData) in _userDataManager.GetUserDataBatch(episodes, user))
+            var episodes = _libraryManager.GetItemList(new InternalItemsQuery
             {
-                if (HasAnyPlayback(userData) && seriesIdByEpisodeId.TryGetValue(episodeId, out var seriesId))
+                Recursive = true,
+                IncludeItemTypes = [BaseItemKind.Episode],
+                IsVirtualItem = false
+            }).OfType<Episode>().Where(episode => seriesIds.Contains(episode.SeriesId)).ToList();
+
+            if (episodes.Count > 0)
+            {
+                foreach (var episode in episodes)
                 {
-                    watched.Add(seriesId);
-                    RecordLastPlayed(lastPlayed, seriesId, userData.LastPlayedDate);
+                    episodeRollups.Add(new EpisodeRollup(episode.Id, episode.SeriesId));
+                }
+
+                foreach (var user in users)
+                {
+                    foreach (var (episodeId, userData) in _userDataManager.GetUserDataBatch(episodes, user))
+                    {
+                        records.Add(ToPlaybackRecord(episodeId, userData));
+                    }
                 }
             }
         }
 
-        return new WatchState(watched, lastPlayed);
+        return WatchedPolicy.Compute(candidates, episodeRollups, records);
     }
 
-    /// <summary>
-    /// Records an item's last-played timestamp as the maximum seen so far. Jellyfin
-    /// stores naive timestamps as UTC; Local values are converted, Unspecified values
-    /// are treated as UTC. Playback without a timestamp is simply not recency-ranked;
-    /// the engine then skips such items as Seeds.
-    /// </summary>
-    private static void RecordLastPlayed(Dictionary<Guid, DateTime> lastPlayed, Guid itemId, DateTime? date)
-    {
-        if (date is not { } played)
-        {
-            return;
-        }
-
-        var utc = played.Kind switch
-        {
-            DateTimeKind.Local => played.ToUniversalTime(),
-            DateTimeKind.Unspecified => DateTime.SpecifyKind(played, DateTimeKind.Utc),
-            _ => played
-        };
-
-        if (!lastPlayed.TryGetValue(itemId, out var current) || utc > current)
-        {
-            lastPlayed[itemId] = utc;
-        }
-    }
+    private static PlaybackRecord ToPlaybackRecord(Guid itemId, UserItemData userData) => new(
+        itemId,
+        userData.Played,
+        userData.PlayCount,
+        userData.PlaybackPositionTicks,
+        userData.LastPlayedDate);
 
     /// <summary>
     /// Computes the cast/crew person names credited to each item in one batched query.
@@ -811,11 +791,6 @@ public class BuildCategoriesTask : IScheduledTask
         }
 
         return _libraryManager.GetPeopleNamesByItems(items.Select(item => item.Id).ToList(), []);
-    }
-
-    private static bool HasAnyPlayback(UserItemData userData)
-    {
-        return userData.Played || userData.PlayCount > 0 || userData.PlaybackPositionTicks > 0;
     }
 
     private static CategoryRule ToRule(CategoryDefinition category) => new(
