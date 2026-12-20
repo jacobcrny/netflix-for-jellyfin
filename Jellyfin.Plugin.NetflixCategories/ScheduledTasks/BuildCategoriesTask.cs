@@ -60,7 +60,6 @@ public class BuildCategoriesTask : IScheduledTask
     {
         var configuration = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var categories = configuration.Categories.Length == 0 ? CategoryDefinition.GetDefaults() : configuration.Categories;
-        var prefix = string.IsNullOrWhiteSpace(configuration.CollectionPrefix) ? "Netflix - " : configuration.CollectionPrefix;
 
         _logger.LogInformation("Building {Count} Netflix Categories collections", categories.Length);
 
@@ -76,62 +75,225 @@ public class BuildCategoriesTask : IScheduledTask
         var personNamesByItem = ComputePersonNames(libraryItems);
         var snapshots = ToSnapshots(libraryItems, watchState, personNamesByItem);
 
-        var existingCollections = _libraryManager.GetItemList(new InternalItemsQuery
+        var existingBoxesets = _libraryManager.GetItemList(new InternalItemsQuery
         {
             Recursive = true,
             IncludeItemTypes = [BaseItemKind.BoxSet],
             IsVirtualItem = false
         }).OfType<BoxSet>().ToList();
+        var boxesetsById = existingBoxesets.ToDictionary(boxset => boxset.Id);
 
-        for (var index = 0; index < categories.Length; index++)
+        // The provenance registry is the only ownership mechanism. A missing or
+        // corrupt file loads as empty, which opens the first-run migration window;
+        // the migration rules are idempotent, so a lost registry re-migrates safely.
+        var registryPath = Path.Combine(_applicationPaths.DataPath, "netflix-categories", ProvenanceRegistryFile.FileName);
+        var registry = ProvenanceRegistryFile.Load(registryPath);
+        _logger.LogInformation("Provenance registry holds {Count} registered collections", registry.Entries.Count);
+
+        var recommendationsEnabled = configuration.EnableRecommendationCollections;
+        var seedPlans = recommendationsEnabled
+            ? RecommendationPlanner.Plan(
+                snapshots,
+                new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
+                configuration.MaxItemsPerCategory,
+                DateTime.UtcNow)
+            : [];
+        _logger.LogInformation("Planning {Count} Recommendation Collections", seedPlans.Count);
+
+        var context = new BuildContext(categories, snapshots, seedPlans, boxesetsById, configuration);
+        var categorySnapshots = categories
+            .Where(category => !string.IsNullOrWhiteSpace(category.Name))
+            .Select(category => new CategorySnapshot(category.Name, category.Enabled))
+            .ToList();
+        var collectionSnapshots = existingBoxesets
+            .Select(boxset => new CollectionSnapshot(boxset.Id, boxset.Name))
+            .ToList();
+        var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots, seedPlans, recommendationsEnabled);
+
+        for (var index = 0; index < plan.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var category = categories[index];
-            if (string.IsNullOrWhiteSpace(category.Name))
-            {
-                continue;
-            }
-
-            if (!CategoryEligibility.IsEligible(new CategorySnapshot(category.Name, category.Enabled)))
-            {
-                // A Disabled Category is frozen: skip it entirely so its Managed
-                // Collection is neither synced nor touched in any way.
-                _logger.LogDebug("Skipping Disabled Category {CategoryName}", category.Name);
-                continue;
-            }
-
-            var collectionName = prefix + category.Name.Trim();
-            var matches = CategoryEngine.SelectMatches(snapshots, ToRule(category), configuration.MaxItemsPerCategory, DateTime.UtcNow);
-
-            var collection = existingCollections.FirstOrDefault(i => string.Equals(i.Name, collectionName, StringComparison.OrdinalIgnoreCase));
-            if (collection is null)
-            {
-                collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
-                {
-                    Name = collectionName,
-                    IsLocked = true,
-                    ItemIdList = matches.Select(i => i.Id.ToString("N")).ToArray()
-                }).ConfigureAwait(false);
-
-                existingCollections.Add(collection);
-                _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", collectionName, matches.Count);
-            }
-            else
-            {
-                await SynchronizeCollectionAsync(collection, matches.Select(i => i.Id).ToArray(), configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-            }
-
-            await EnsureCollectionImageAsync(collection, category, cancellationToken).ConfigureAwait(false);
-
-            progress.Report(((index + 1) / (double)categories.Length) * 100D);
+            registry = await ApplyPlanAsync(plan[index], context, registry, cancellationToken).ConfigureAwait(false);
+            progress.Report(((index + 1) / (double)plan.Count) * 100D);
         }
 
-        await BuildRecommendationCollectionsAsync(snapshots, configuration, existingCollections, cancellationToken).ConfigureAwait(false);
+        registry = PruneStaleRegistryEntries(registry, context, plan);
+
+        // Saved once at the end of the run, atomically. A crash mid-run loses the
+        // registrations, and the next run re-migrates idempotently.
+        try
+        {
+            ProvenanceRegistryFile.Save(registryPath, registry);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "Failed to save the provenance registry; the next run will re-migrate from the library");
+        }
 
         progress.Report(100D);
         _logger.LogInformation("Finished building Netflix Categories collections");
     }
+
+    /// <summary>
+    /// Per-run state shared while applying the lifecycle plan.
+    /// </summary>
+    private sealed record BuildContext(
+        CategoryDefinition[] Categories,
+        List<ItemSnapshot> Snapshots,
+        IReadOnlyList<RecommendationCollectionPlan> SeedPlans,
+        Dictionary<Guid, BoxSet> BoxesetsById,
+        PluginConfiguration Configuration);
+
+    /// <summary>
+    /// Applies one planned lifecycle action and returns the updated registry:
+    /// rename-adopt and adopt register existing collections, create registers the
+    /// new collection, keep refreshes the registration (and syncs membership only
+    /// while the source is active), and delete is planning only — the adapter
+    /// deletes nothing (ticket #11 executes Orphaned Collection cleanup).
+    /// </summary>
+    private async Task<ProvenanceRegistry> ApplyPlanAsync(
+        ManagedCollectionPlan managed,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        switch (managed.Outcome)
+        {
+            case ManagedCollectionOutcome.RenameAdopt:
+            {
+                var collection = context.BoxesetsById[managed.CollectionId!.Value];
+                var previousName = collection.Name;
+                collection.Name = managed.CollectionName;
+                await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation("Renamed collection '{PreviousName}' to '{CollectionName}' and adopted it into the provenance registry", previousName, managed.CollectionName);
+                await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
+                return registry.With(collection.Id, managed.Source);
+            }
+
+            case ManagedCollectionOutcome.Adopt:
+            {
+                var collection = context.BoxesetsById[managed.CollectionId!.Value];
+                _logger.LogInformation("Adopted existing collection {CollectionName} into the provenance registry", managed.CollectionName);
+                await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
+                return registry.With(collection.Id, managed.Source);
+            }
+
+            case ManagedCollectionOutcome.Create:
+            {
+                var memberIds = ResolveMemberIds(managed, context);
+                var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
+                {
+                    Name = managed.CollectionName,
+                    IsLocked = true,
+                    ItemIdList = memberIds.Select(id => id.ToString("N")).ToArray()
+                }).ConfigureAwait(false);
+
+                context.BoxesetsById[collection.Id] = collection;
+                _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
+                if (managed.Source.Kind == CollectionSourceKind.Category)
+                {
+                    await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
+                }
+
+                return registry.With(collection.Id, managed.Source);
+            }
+
+            case ManagedCollectionOutcome.Keep:
+            {
+                var collection = context.BoxesetsById[managed.CollectionId!.Value];
+                if (managed.Source.Kind == CollectionSourceKind.Category)
+                {
+                    var category = FindCategory(context.Categories, managed.Source.Name);
+                    if (category is null || !category.Enabled)
+                    {
+                        // A Disabled Category is frozen: its Managed Collection is
+                        // neither synchronized nor touched in any way.
+                        _logger.LogDebug("Skipping Disabled Category {CategoryName}", managed.Source.Name);
+                        return registry;
+                    }
+
+                    var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
+                    await SynchronizeCollectionAsync(collection, matches.Select(item => item.Id).ToArray(), context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+                    await EnsureCollectionImageAsync(collection, category.Name, cancellationToken).ConfigureAwait(false);
+                    return registry.With(collection.Id, managed.Source);
+                }
+
+                var seedPlan = context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId);
+                if (seedPlan is null)
+                {
+                    return registry;
+                }
+
+                await SynchronizeCollectionAsync(collection, seedPlan.MemberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+                return registry.With(collection.Id, managed.Source);
+            }
+
+            case ManagedCollectionOutcome.Delete:
+            default:
+            {
+                // Orphaned Collection: its Category was removed, or its Seed aged
+                // out. Planning only — deletion and registry-entry removal are
+                // ticket #11's job; nothing is deleted here.
+                _logger.LogInformation("Planned cleanup of Orphaned Collection {CollectionName} (deletion is not performed yet)", managed.CollectionName);
+                return registry;
+            }
+        }
+    }
+
+    /// <summary>
+    /// Resolves the member ids for a Create plan: the Category's current Matches
+    /// for a category source, or the Seed's ranked members for a Recommendation
+    /// Collection.
+    /// </summary>
+    private IReadOnlyList<Guid> ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
+    {
+        if (managed.Source.Kind == CollectionSourceKind.Category)
+        {
+            var category = FindCategory(context.Categories, managed.Source.Name);
+            if (category is null)
+            {
+                return [];
+            }
+
+            var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
+            return matches.Select(item => item.Id).ToList();
+        }
+
+        return context.SeedPlans.FirstOrDefault(seedPlan => seedPlan.SeedId == managed.Source.SeedId)?.MemberIds ?? [];
+    }
+
+    /// <summary>
+    /// Drops registry entries whose collection no longer exists and that no plan
+    /// marked for cleanup — stale registrations left behind when a managed
+    /// collection was deleted by hand or re-created under a new id. Entries
+    /// planned for deletion are kept so ticket #11 can still clean them up.
+    /// </summary>
+    private ProvenanceRegistry PruneStaleRegistryEntries(ProvenanceRegistry registry, BuildContext context, IReadOnlyList<ManagedCollectionPlan> plan)
+    {
+        var liveIds = context.BoxesetsById.Keys.ToHashSet();
+        var deletionPlanned = plan
+            .Where(item => item.Outcome == ManagedCollectionOutcome.Delete && item.CollectionId is not null)
+            .Select(item => item.CollectionId!.Value)
+            .ToHashSet();
+
+        var pruned = registry;
+        foreach (var collectionId in registry.Entries.Keys.ToList())
+        {
+            if (liveIds.Contains(collectionId) || deletionPlanned.Contains(collectionId))
+            {
+                continue;
+            }
+
+            pruned = pruned.Without(collectionId);
+            _logger.LogInformation("Removed stale provenance registry entry for collection {CollectionId} (collection no longer exists)", collectionId);
+        }
+
+        return pruned;
+    }
+
+    private static CategoryDefinition? FindCategory(CategoryDefinition[] categories, string name) =>
+        categories.FirstOrDefault(category => string.Equals(category.Name.Trim(), name, StringComparison.OrdinalIgnoreCase));
 
     public IEnumerable<TaskTriggerInfo> GetDefaultTriggers()
     {
@@ -168,9 +330,9 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Synchronized collection {CollectionName}: {AddedCount} added", collection.Name, idsToAdd.Count);
     }
 
-    private async Task EnsureCollectionImageAsync(BoxSet collection, CategoryDefinition category, CancellationToken cancellationToken)
+    private async Task EnsureCollectionImageAsync(BoxSet collection, string categoryName, CancellationToken cancellationToken)
     {
-        var key = CategoryImages.GetKeyForCategory(category.Name);
+        var key = CategoryImages.GetKeyForCategory(categoryName);
         var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
         var imagePath = Path.Combine(directory, key + ".jpg");
         var bytes = CategoryImages.GetImageBytes(key);
@@ -247,58 +409,6 @@ public class BuildCategoriesTask : IScheduledTask
         }
 
         return snapshots;
-    }
-
-    /// <summary>
-    /// Builds the "Because You Watched {Title}" Recommendation Collections from the
-    /// engine's plan: one collection per Seed, named without the category prefix and
-    /// carrying no custom artwork (the default fallback tile applies). When the global
-    /// toggle is off the task skips recommendation building entirely — existing
-    /// Recommendation Collections are left untouched; cleanup of aged-out Seeds is a
-    /// separate concern.
-    /// </summary>
-    private async Task BuildRecommendationCollectionsAsync(
-        List<ItemSnapshot> snapshots,
-        PluginConfiguration configuration,
-        List<BoxSet> existingCollections,
-        CancellationToken cancellationToken)
-    {
-        if (!configuration.EnableRecommendationCollections)
-        {
-            _logger.LogDebug("Recommendation Collections are disabled; skipping");
-            return;
-        }
-
-        var settings = new RecommendationSettings(
-            configuration.EnableRecommendationCollections,
-            configuration.RecommendationSeedCount,
-            configuration.RecommendationLookbackDays);
-        var plans = RecommendationPlanner.Plan(snapshots, settings, configuration.MaxItemsPerCategory, DateTime.UtcNow);
-
-        _logger.LogInformation("Planning {Count} Recommendation Collections", plans.Count);
-
-        foreach (var plan in plans)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-
-            var collection = existingCollections.FirstOrDefault(i => string.Equals(i.Name, plan.CollectionName, StringComparison.OrdinalIgnoreCase));
-            if (collection is null)
-            {
-                collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
-                {
-                    Name = plan.CollectionName,
-                    IsLocked = true,
-                    ItemIdList = plan.MemberIds.Select(id => id.ToString("N")).ToArray()
-                }).ConfigureAwait(false);
-
-                existingCollections.Add(collection);
-                _logger.LogInformation("Created Recommendation Collection {CollectionName} with {ItemCount} items", plan.CollectionName, plan.MemberIds.Count);
-            }
-            else
-            {
-                await SynchronizeCollectionAsync(collection, plan.MemberIds, configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-            }
-        }
     }
 
     /// <summary>

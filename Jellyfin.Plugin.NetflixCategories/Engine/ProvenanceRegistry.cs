@@ -15,6 +15,10 @@ public sealed record ProvenanceRegistry
     /// </summary>
     public static readonly ProvenanceRegistry Empty = new(new Dictionary<Guid, CollectionSource>());
 
+    /// <summary>
+    /// Initializes the registry with the given collection-id-to-source entries.
+    /// </summary>
+    /// <param name="entries">The registered collections, keyed by collection id.</param>
     public ProvenanceRegistry(IReadOnlyDictionary<Guid, CollectionSource> entries)
     {
         Entries = entries;

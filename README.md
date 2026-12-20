@@ -6,15 +6,15 @@ A Jellyfin 12.4 plugin that creates Netflix-like category Collections for movies
 
 The scheduled task **Netflix Categories > Build Netflix Categories** creates/syncs Jellyfin Collections such as:
 
-- Netflix - New Releases
-- Netflix - Trending Now
-- Netflix - Popular Movies
-- Netflix - Binge-Worthy Shows
-- Netflix - Action & Adventure
-- Netflix - Comedies
-- Netflix - Dramas
-- Netflix - Sci-Fi & Fantasy
-- Netflix - Family & Kids
+- New Releases
+- Trending Now
+- Popular Movies
+- Binge-Worthy Shows
+- Action & Adventure
+- Comedies
+- Dramas
+- Sci-Fi & Fantasy
+- Family & Kids
 
 Categories are configurable in the plugin settings page. Rules can filter by item type, genres, tags, age, and community rating.
 

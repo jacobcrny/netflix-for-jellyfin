@@ -8,11 +8,6 @@
         <p>Create Netflix-like Collections such as New Releases, Trending Now, Comedies, and Binge-Worthy Shows.</p>
 
         <div class="inputContainer">
-          <input is="emby-input" type="text" id="CollectionPrefix" label="Collection name prefix" />
-          <div class="fieldDescription">Collections will be named with this prefix, for example: Netflix - Trending Now.</div>
-        </div>
-
-        <div class="inputContainer">
           <input is="emby-input" type="number" min="1" max="500" id="MaxItemsPerCategory" label="Max items per category" />
         </div>
 
@@ -101,7 +96,6 @@
       document.querySelector('#NetflixCategoriesConfigPage').addEventListener('pageshow', function () {
         Dashboard.showLoadingMsg();
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          document.querySelector('#CollectionPrefix').value = config.CollectionPrefix || 'Netflix - ';
           document.querySelector('#MaxItemsPerCategory').value = config.MaxItemsPerCategory || 50;
           document.querySelector('#RemoveItemsThatNoLongerMatch').checked = config.RemoveItemsThatNoLongerMatch !== false;
           document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
@@ -139,7 +133,6 @@
         }
 
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          config.CollectionPrefix = document.querySelector('#CollectionPrefix').value;
           config.MaxItemsPerCategory = parseInt(document.querySelector('#MaxItemsPerCategory').value, 10) || 50;
           config.RemoveItemsThatNoLongerMatch = document.querySelector('#RemoveItemsThatNoLongerMatch').checked;
           config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;

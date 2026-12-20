@@ -19,11 +19,6 @@ public class PluginConfiguration : BasePluginConfiguration
     public int MaxItemsPerCategory { get; set; } = 50;
 
     /// <summary>
-    /// Gets or sets the collection name prefix.
-    /// </summary>
-    public string CollectionPrefix { get; set; } = "Netflix - ";
-
-    /// <summary>
     /// Gets or sets the configured categories.
     /// </summary>
     public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();

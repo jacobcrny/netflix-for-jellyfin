@@ -13,8 +13,12 @@ A library item that satisfies every rule of a **Category** at build time.
 _Avoid_: qualifying item, hit
 
 **Managed Collection**:
-A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, and images it, and treats its membership as derived from a **Category** or a **Seed**, not hand-curated. An existing collection is adopted as managed when its name exactly equals a **Category** name.
+A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, and images it, and treats its membership as derived from a **Category** or a **Seed**, not hand-curated. Ownership is recorded in the **Provenance Registry**; a collection that is not registered is hand-made and is never adopted, renamed, or touched.
 _Avoid_: playlist, user collection
+
+**Provenance Registry**:
+A JSON state file mapping each **Managed Collection**'s id to its **Category** or **Seed** source — the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
+_Avoid_: manifest, index, ownership table
 
 **Sync**:
 Aligning a **Managed Collection**'s membership with its **Category**'s current **Matches**: adding newly matching items and, when configured, removing **Stale Items**.

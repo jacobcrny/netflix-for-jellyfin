@@ -4,11 +4,13 @@ using Jellyfin.Plugin.NetflixCategories.Engine;
 namespace Jellyfin.Plugin.NetflixCategories.Tests;
 
 /// <summary>
-/// Configuration carry-over: a 1.2.1-era global configuration (without the
-/// Recommendation Collections fields) still deserializes, taking safe defaults for
-/// the new global fields — feature on, 5 Seeds, 30-day lookback. The real
-/// PluginConfiguration's base type lives in a Jellyfin assembly that is absent from
-/// the test runtime, so a stand-in mirrors its global shape — the same pattern as
+/// Configuration carry-over: a 1.2.1-era global configuration — carrying its now
+/// removed <c>CollectionPrefix</c> element and lacking the Recommendation
+/// Collections fields — still deserializes: XmlSerializer ignores the unknown
+/// prefix element, and the new global fields take safe defaults (feature on,
+/// 5 Seeds, 30-day lookback). The real PluginConfiguration's base type lives in
+/// a Jellyfin assembly that is absent from the test runtime, so a stand-in
+/// mirrors its global shape — the same pattern as
 /// <see cref="CategoryDefinitionCarryOverTests"/> — and the new fields' defaults
 /// come from the engine's own constants, which PluginConfiguration also uses.
 /// </summary>
@@ -31,9 +33,11 @@ public class RecommendationConfigCarryOverTests
         Assert.NotNull(configuration);
         Assert.True(configuration.RemoveItemsThatNoLongerMatch);
         Assert.Equal(50, configuration.MaxItemsPerCategory);
-        Assert.Equal("Netflix - ", configuration.CollectionPrefix);
 
-        // New fields are absent from legacy configuration: defaults must be safe.
+        // The legacy <CollectionPrefix> element no longer maps to any property:
+        // XmlSerializer ignores unknown elements, so the 1.2.1 document still
+        // loads. New fields are absent from legacy configuration: defaults must
+        // be safe.
         Assert.True(configuration.EnableRecommendationCollections);
         Assert.Equal(RecommendationSettings.DefaultSeedCount, configuration.RecommendationSeedCount);
         Assert.Equal(RecommendationSettings.DefaultLookbackDays, configuration.RecommendationLookbackDays);
@@ -48,17 +52,16 @@ public class RecommendationConfigCarryOverTests
 
     /// <summary>
     /// Stand-in for the serialized configuration document's global fields; mirrors
-    /// PluginConfiguration's global shape (1.2.1-era fields plus the new
-    /// Recommendation fields with identical defaults). Named ConfigurationFile so
-    /// the XML root element matches, as in CategoryDefinitionCarryOverTests.
+    /// PluginConfiguration's current global shape — the 1.2.1-era fields minus the
+    /// removed CollectionPrefix, plus the Recommendation fields with identical
+    /// defaults. Named ConfigurationFile so the XML root element matches, as in
+    /// CategoryDefinitionCarryOverTests.
     /// </summary>
     public class ConfigurationFile
     {
         public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
 
         public int MaxItemsPerCategory { get; set; } = 50;
-
-        public string CollectionPrefix { get; set; } = "Netflix - ";
 
         public bool EnableRecommendationCollections { get; set; } = true;
 
