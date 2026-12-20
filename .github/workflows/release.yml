@@ -98,11 +98,25 @@ jobs:
           TIMESTAMP: ${{ steps.package.outputs.timestamp }}
           TARGET_ABI: ${{ steps.abi.outputs.target_abi }}
       - name: Commit release metadata
+        shell: bash
         run: |
+          set -euo pipefail
           git config user.name github-actions[bot]
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          # Carry the updated metadata files across the branch switch. The
+          # update step wrote them into the tag's tree, and main's copies
+          # differ materially (build.yaml still carries the previous ABI and
+          # framework), so git refuses to check main out over the local
+          # changes. The derived TARGET_ABI also comes from the tag's restore
+          # state and cannot be re-derived on main's stale tree. Save the two
+          # files aside, clean the tree, switch, then restore them onto main
+          # so the commit carries the derived values.
+          mkdir -p "$RUNNER_TEMP/release-metadata"
+          cp manifest.json build.yaml "$RUNNER_TEMP/release-metadata/"
+          git checkout -- manifest.json build.yaml
           git fetch origin main || git fetch origin master
           git checkout main || git checkout master
+          cp "$RUNNER_TEMP/release-metadata"/manifest.json "$RUNNER_TEMP/release-metadata"/build.yaml .
           git add manifest.json build.yaml
           git commit -m "Update plugin manifest for ${{ github.ref_name }}" || exit 0
           git push

@@ -17,7 +17,7 @@ using System.Text.Json;
 
 if (args.Length != 2)
 {
-    Console.Error.WriteLine("usage: derive_target_abi.cs <project.assets.json> <package-id>");
+    Console.Error.WriteLine("usage: dotnet run derive_target_abi.cs -- <project.assets.json> <package-id>");
     return 2;
 }
 
