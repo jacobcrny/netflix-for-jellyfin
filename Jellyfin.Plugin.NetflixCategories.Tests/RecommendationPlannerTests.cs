@@ -71,6 +71,21 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
+    public void Plan_CapsSeedsAtTheSharedMaxSeedCount()
+    {
+        // More Watched items and a higher requested count than the shared cap:
+        // a run plans exactly ConfigurationDefaults.MaxSeedCount Recommendations —
+        // the same cap the settings page reflects for its seeds input.
+        var items = Enumerable.Range(0, ConfigurationDefaults.MaxSeedCount + 10)
+            .Select(i => Item(name: $"Title {i}", watched: true, lastPlayed: Now.AddMinutes(-i)))
+            .ToList();
+
+        var plans = Plan(items, Settings(seedCount: ConfigurationDefaults.MaxSeedCount + 100));
+
+        Assert.Equal(ConfigurationDefaults.MaxSeedCount, plans.Count);
+    }
+
+    [Fact]
     public void Plan_SelectsOnlyWatchedItemsWithinTheLookbackWindow()
     {
         var recent = Item(name: "Recent", watched: true, lastPlayed: Now.AddDays(-2));

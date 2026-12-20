@@ -38,13 +38,6 @@ public static class RecommendationPlanner
     private const int PersonWeight = 2;
 
     /// <summary>
-    /// Upper bound on the number of Seeds a single run plans for. Distinct from
-    /// the shared member cap (<see cref="MemberCap"/>), which caps the members
-    /// of each collection.
-    /// </summary>
-    private const int MaxSeedCount = 50;
-
-    /// <summary>
     /// Plans the Recommendation Collections for a run.
     /// </summary>
     /// <param name="items">The candidate item snapshots (the whole library view the adapter gathered).</param>
@@ -182,7 +175,7 @@ public static class RecommendationPlanner
     /// </summary>
     private static List<ItemSnapshot> SelectSeeds(List<ItemSnapshot> items, RecommendationSettings settings, DateTime now)
     {
-        var seedCount = Math.Clamp(settings.SeedCount, 1, MaxSeedCount);
+        var seedCount = Math.Clamp(settings.SeedCount, 1, ConfigurationDefaults.MaxSeedCount);
         var lookbackStart = now.AddDays(-Math.Max(settings.LookbackDays, 1));
 
         return items
