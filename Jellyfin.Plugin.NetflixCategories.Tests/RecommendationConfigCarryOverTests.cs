@@ -59,14 +59,18 @@ public class RecommendationConfigCarryOverTests
     /// Stand-in for the serialized configuration document's global fields; mirrors
     /// PluginConfiguration's current global shape — the 1.2.1-era fields minus the
     /// removed CollectionPrefix, plus the Recommendation and orphan-cleanup fields
-    /// with identical defaults. Named ConfigurationFile so the XML root element
-    /// matches, as in CategoryDefinitionCarryOverTests.
+    /// with identical defaults. The numeric defaults come from the engine's shared
+    /// defaults source — <see cref="ConfigurationDefaults"/> and
+    /// <see cref="RecommendationSettings"/> — the same constants PluginConfiguration's
+    /// initializers use, so the mirror restates no number of its own. Named
+    /// ConfigurationFile so the XML root element matches, as in
+    /// CategoryDefinitionCarryOverTests.
     /// </summary>
     public class ConfigurationFile
     {
         public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
 
-        public int MaxItemsPerCategory { get; set; } = 50;
+        public int MaxItemsPerCategory { get; set; } = ConfigurationDefaults.DefaultMaxItemsPerCategory;
 
         public bool EnableRecommendationCollections { get; set; } = true;
 
