@@ -86,7 +86,7 @@ public static class RecommendationPlanner
                 seed.Id,
                 seed.Name,
                 seed.LastPlayed!.Value,
-                $"Because You Watched {seed.Name}",
+                CollectionSource.RecommendationCollectionName(seed.Name),
                 RankMembers(seed, candidates, cap).Select(item => item.Id).ToList()))
             .ToList();
     }

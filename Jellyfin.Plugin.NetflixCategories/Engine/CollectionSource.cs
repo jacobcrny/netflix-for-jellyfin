@@ -23,8 +23,16 @@ public sealed record CollectionSource(CollectionSourceKind Kind, string Name, Gu
 {
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,
-    /// or "Because You Watched {Seed name}" for a Seed. Matches the name
-    /// <see cref="RecommendationPlanner"/> gives Recommendation Collections.
+    /// or "Because You Watched {Seed name}" for a Seed, formatted by
+    /// <see cref="RecommendationCollectionName"/>.
     /// </summary>
-    public string CollectionName => Kind == CollectionSourceKind.Seed ? $"Because You Watched {Name}" : Name;
+    public string CollectionName => Kind == CollectionSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
+
+    /// <summary>
+    /// The single formatter for Recommendation Collection names: "Because You
+    /// Watched {Seed title}". <see cref="RecommendationPlanner"/> calls it when
+    /// it plans a collection; <see cref="CollectionName"/> calls it when
+    /// reproducing the name from a Seed source.
+    /// </summary>
+    public static string RecommendationCollectionName(string seedTitle) => $"Because You Watched {seedTitle}";
 }
