@@ -160,6 +160,77 @@ public class ManagedCollectionPlannerTests
         Assert.Empty(plan);
     }
 
+    // ---- Keep intent: sync vs freeze ----
+
+    [Fact]
+    public void Plan_KeepsMeanSyncForAnEnabledCategory()
+    {
+        // The Keep plan states its own meaning: an enabled Category's collection
+        // is synchronized with the Category's current Matches.
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Horror")], [collection]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(ManagedCollectionKeepIntent.Sync, plan.KeepIntent);
+    }
+
+    [Fact]
+    public void Plan_KeepsMeanFreezeForADisabledCategory()
+    {
+        // A Disabled Category's collection is frozen: the plan says so, so the
+        // adapter never re-derives the frozen state.
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Horror", enabled: false)], [collection]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(ManagedCollectionKeepIntent.Freeze, plan.KeepIntent);
+    }
+
+    [Fact]
+    public void Plan_KeepsMeanSyncForASeedStillInCurrentPlan()
+    {
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+
+        var plan = Plan(registry, [], [collection], [SeedPlan("Severance", seedId)]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(ManagedCollectionKeepIntent.Sync, plan.KeepIntent);
+    }
+
+    [Fact]
+    public void Plan_KeepsMeanFreezeForASeedGoneFromTheLibrary()
+    {
+        // The Seed item was deleted from the library: there is no Seed left to
+        // recompute members from, so the Keep plan states the freeze.
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+
+        var plan = Plan(registry, [], [collection], []).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(ManagedCollectionKeepIntent.Freeze, plan.KeepIntent);
+    }
+
+    [Fact]
+    public void Plan_LeavesKeepIntentNullForNonKeepOutcomes()
+    {
+        // Sync-vs-freeze is a Keep concept: every other outcome carries no intent.
+        var create = Plan(ProvenanceRegistry.Empty, [Category("Horror")], []).Single();
+        Assert.Null(create.KeepIntent);
+
+        var collection = Collection("Horror");
+        var registry = Registry((collection.Id, CategorySource("Horror")));
+        var delete = Plan(registry, [Category("New Releases")], [collection]).Single(item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Null(delete.KeepIntent);
+    }
+
     // ---- Disabled Category with no collection ----
 
     [Fact]

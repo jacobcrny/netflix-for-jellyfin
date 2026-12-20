@@ -7,11 +7,12 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 public enum ManagedCollectionOutcome
 {
     /// <summary>
-    /// Registered, and its source still exists: keep the collection as-is. The
-    /// adapter syncs membership when the source is active (an enabled Category, or
-    /// a Seed present in the current plan); a Disabled Category's collection and a
-    /// Recommendation Collection whose Seed item was deleted from the library stay
-    /// frozen — kept, never synced, never cleaned up.
+    /// Registered, and its source still exists: keep the collection. The plan's
+    /// <see cref="ManagedCollectionPlan.KeepIntent"/> states what the keep means:
+    /// Sync aligns membership with an active source (an enabled Category, or a
+    /// Seed present in the current plan); Freeze keeps a Disabled Category's
+    /// collection or a Recommendation Collection whose Seed item was deleted from
+    /// the library as-is — never synced, never cleaned up.
     /// </summary>
     Keep,
 

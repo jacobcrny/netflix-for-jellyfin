@@ -21,13 +21,14 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// registry re-migrates safely.
 /// </para>
 /// <para>
-/// Frozen semantics are honored: a Disabled Category is skipped unless its
-/// registered collection exists, in which case it is Keep (frozen) — never a
+/// Frozen semantics are honored and stated, never re-derived at execution: a
+/// Disabled Category is skipped unless its registered collection exists, in which
+/// case it is Keep with <see cref="ManagedCollectionKeepIntent.Freeze"/> — never a
 /// cleanup candidate. A Disabled Category without a collection gets no plan at
 /// all: no migration adopt, no fresh Create — until it is re-enabled. A
 /// registered Recommendation Collection whose Seed item was deleted from the
 /// library (its SeedId is absent from the current library snapshot) is also
-/// Keep (frozen) — there is no Seed left to recompute members from. Only
+/// Keep with Freeze intent — there is no Seed left to recompute members from. Only
 /// removed Categories and (when Recommendation Collections are enabled) Seeds
 /// aged out of the current plan — item still in the library, simply not
 /// selected — produce Delete.
@@ -89,9 +90,12 @@ public static class ManagedCollectionPlanner
             if (registered is not null)
             {
                 // Registered and its collection exists: keep. This covers Disabled
-                // Categories too — frozen, never a cleanup candidate.
+                // Categories too — frozen, never a cleanup candidate. The plan
+                // states the meaning: an enabled Category syncs, a Disabled one
+                // freezes (issue #26 — the adapter executes, it does not re-derive).
                 claimed.Add(registered.Id);
-                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source));
+                var intent = category.Enabled ? ManagedCollectionKeepIntent.Sync : ManagedCollectionKeepIntent.Freeze;
+                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, source.CollectionName, source, intent));
                 continue;
             }
 
@@ -149,9 +153,10 @@ public static class ManagedCollectionPlanner
                     // Suppression is a creation-time decision only: a registered
                     // Recommendation Collection that later empties out keeps its
                     // Keep-path behavior — it stays registered and refills when
-                    // candidates appear (issue #16, ADR 0001).
+                    // candidates appear (issue #16, ADR 0001). The Seed is in the
+                    // current plan, so the Keep means sync.
                     claimed.Add(registered.Id);
-                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source));
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source, ManagedCollectionKeepIntent.Sync));
                     continue;
                 }
 
@@ -197,7 +202,9 @@ public static class ManagedCollectionPlanner
 
                 if (collectionExists)
                 {
-                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, collectionId, source.CollectionName, source));
+                    // Frozen, and the plan says so: the Seed item was deleted, so
+                    // there is no Seed left to recompute members from.
+                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, collectionId, source.CollectionName, source, ManagedCollectionKeepIntent.Freeze));
                     continue;
                 }
 
