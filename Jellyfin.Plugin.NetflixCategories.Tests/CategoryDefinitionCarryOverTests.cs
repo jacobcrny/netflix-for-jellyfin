@@ -48,7 +48,7 @@ public class CategoryDefinitionCarryOverTests
     }
 
     [Fact]
-    public void DefaultCategories_PreserveTheTwelveOriginalRowsWithoutTheNewFields()
+    public void DefaultCategories_PreserveTheTwelveOriginalCategoriesWithoutTheNewFields()
     {
         var defaults = CategoryDefinition.GetDefaults();
 

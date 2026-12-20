@@ -97,7 +97,7 @@ public class RecommendationPlannerTests
     public void Plan_SkipsWatchedItemsWithoutALastPlayedTimestamp()
     {
         // A Watched item with no last-played timestamp cannot be recency-ranked,
-        // so it never grounds a row.
+        // so it never grounds a Recommendation Collection.
         var playedNoDate = Item(name: "Played No Date", watched: true, lastPlayed: null);
         var dated = Item(name: "Dated", watched: true, lastPlayed: Now.AddHours(-1));
 
@@ -121,8 +121,8 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_DeduplicatesSeedsByNameKeepingTheMostRecent()
     {
-        // Two versions of the same title share one collection name: one row per
-        // name, grounded in the most recently Watched version (case-insensitive).
+        // Two versions of the same title share one collection name: one Recommendation
+        // Collection per name, grounded in the most recently Watched version (case-insensitive).
         var older = Item(name: "Hamlet", watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var newer = Item(name: "hamlet", watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
 
@@ -208,8 +208,9 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_DropsCandidatesWithoutAnyOverlap()
     {
-        // A row must be grounded in its Seed: unwatched items sharing neither a
-        // genre nor a person never make the collection, even with cap room left.
+        // A Recommendation Collection must be grounded in its Seed: unwatched items
+        // sharing neither a genre nor a person never make the collection, even with
+        // cap room left.
         var seed = Item(name: "Seed", genres: ["Horror"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-1));
         var unrelated = Item(name: "Unrelated", genres: ["Comedy"], persons: ["Bob"]);
 
@@ -238,7 +239,7 @@ public class RecommendationPlannerTests
     public void Plan_ExcludesWatchedItemsFromMembers()
     {
         // Watched but not a Seed (aged out of the window): still excluded — the
-        // row only ever contains unwatched candidates.
+        // Recommendation Collection only ever contains unwatched candidates.
         var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
         var watchedAgedOut = Item(name: "Watched", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-60));
         var unwatched = Item(name: "Unwatched", genres: ["Drama"]);
@@ -252,8 +253,8 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_ExcludesAllSeedsFromEveryCollection()
     {
-        // Seeds never appear in any row — not their own, not another Seed's —
-        // even when they would score highly against each other.
+        // Seeds never appear in any Recommendation Collection — not their own, not
+        // another Seed's — even when they would score highly against each other.
         var seedA = Item(name: "Seed A", genres: ["Drama"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-1));
         var seedB = Item(name: "Seed B", genres: ["Drama"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-2));
 
@@ -326,7 +327,7 @@ public class RecommendationPlannerTests
     public void Plan_AllowsAnItemToAppearInMultipleSeedCollections()
     {
         // Each collection is planned independently: an item similar to several
-        // Seeds belongs to each of their rows.
+        // Seeds belongs to each of their Recommendation Collections.
         var seedA = Item(name: "Seed A", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
         var seedB = Item(name: "Seed B", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2));
         var shared = Item(name: "Shared", genres: ["Drama"]);

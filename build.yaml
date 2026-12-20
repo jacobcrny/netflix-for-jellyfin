@@ -7,7 +7,7 @@ framework: "net10.0"
 overview: "Netflix-like category collections for Jellyfin"
 description: >
   Creates and synchronizes Netflix-like Jellyfin collections for movies and shows,
-  including New Releases, Trending Now, genre rows, Popular Movies, and
+  including New Releases, Trending Now, genre Categories, Popular Movies, and
   Binge-Worthy Shows.
 category: "General"
 owner: "jacobcrny"

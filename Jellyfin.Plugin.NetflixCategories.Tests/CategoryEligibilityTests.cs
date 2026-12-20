@@ -15,10 +15,10 @@ public class CategoryEligibilityTests
     public void GetEligible_KeepsEnabledCategoriesInConfigurationOrder()
     {
         var first = Category("New Releases");
-        var paused = Category("Trending Now", enabled: false);
+        var disabled = Category("Trending Now", enabled: false);
         var last = Category("Horror");
 
-        var eligible = CategoryEligibility.GetEligible([first, paused, last]);
+        var eligible = CategoryEligibility.GetEligible([first, disabled, last]);
 
         Assert.Equal([first, last], eligible);
     }

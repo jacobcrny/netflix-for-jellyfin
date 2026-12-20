@@ -1,7 +1,7 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// Pure planner for Recommendation Collections ("Because You Watched {Title}" rows).
+/// Pure planner for Recommendation Collections ("Because You Watched {Title}").
 /// Picks Seeds — the most recently Watched items inside a lookback window — scores
 /// unwatched candidates by plugin-computed similarity (genre overlap plus shared
 /// cast/crew persons), and produces one plan per Seed. Its signatures contain no
@@ -68,8 +68,8 @@ public static class RecommendationPlanner
         var seedIds = seeds.Select(seed => seed.Id).ToHashSet();
 
         // Members exclude Watched items and every Seed — not just the collection's
-        // own Seed, so no row ever recommends a title the household already Watched
-        // or a title that grounds another row.
+        // own Seed, so no Recommendation Collection ever recommends a title the
+        // household already Watched or a title that grounds another one.
         var candidates = allItems
             .Where(item => !item.Watched && !seedIds.Contains(item.Id))
             .ToList();
@@ -116,7 +116,7 @@ public static class RecommendationPlanner
 
     /// <summary>
     /// Scores and ranks the candidates against one Seed, capped at
-    /// <paramref name="cap"/>. Only candidates with a positive score make the row.
+    /// <paramref name="cap"/>. Only candidates with a positive score make the Recommendation Collection.
     /// </summary>
     private static List<ItemSnapshot> RankMembers(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap)
     {
