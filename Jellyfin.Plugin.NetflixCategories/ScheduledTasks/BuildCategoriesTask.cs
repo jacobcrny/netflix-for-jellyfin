@@ -23,13 +23,13 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
-    private readonly IItemPersistenceService _itemPersistenceService;
     private readonly IApplicationPaths _applicationPaths;
     private readonly ICollectionManager _collectionManager;
     private readonly ILibraryManager _libraryManager;
     private readonly IUserManager _userManager;
     private readonly IUserDataManager _userDataManager;
     private readonly ILogger<BuildCategoriesTask> _logger;
+    private readonly PosterMaterializer _posterMaterializer;
 
     public BuildCategoriesTask(
         IItemPersistenceService itemPersistenceService,
@@ -40,13 +40,13 @@ public class BuildCategoriesTask : IScheduledTask
         IUserDataManager userDataManager,
         ILogger<BuildCategoriesTask> logger)
     {
-        _itemPersistenceService = itemPersistenceService;
         _applicationPaths = applicationPaths;
         _collectionManager = collectionManager;
         _libraryManager = libraryManager;
         _userManager = userManager;
         _userDataManager = userDataManager;
         _logger = logger;
+        _posterMaterializer = new PosterMaterializer(itemPersistenceService, logger);
     }
 
     public string Name => "Build Netflix Categories";
@@ -87,7 +87,7 @@ public class BuildCategoriesTask : IScheduledTask
         // The provenance registry is the only ownership mechanism. A missing or
         // corrupt file loads as empty, which opens the first-run migration window;
         // the migration rules are idempotent, so a lost registry re-migrates safely.
-        var registryPath = Path.Combine(_applicationPaths.DataPath, "netflix-categories", ProvenanceRegistryFile.FileName);
+        var registryPath = Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), ProvenanceRegistryFile.FileName);
         var registry = ProvenanceRegistryFile.Load(registryPath);
         _logger.LogInformation("Provenance registry holds {Count} registered collections", registry.Entries.Count);
 
@@ -196,7 +196,7 @@ public class BuildCategoriesTask : IScheduledTask
         collection.Name = managed.CollectionName;
         await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
         _logger.LogInformation("Renamed collection '{PreviousName}' to '{CollectionName}' and adopted it into the provenance registry", previousName, managed.CollectionName);
-        await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+        await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         return registry.With(collection.Id, managed.Source);
     }
 
@@ -211,7 +211,7 @@ public class BuildCategoriesTask : IScheduledTask
     {
         var collection = context.BoxesetsById[managed.CollectionId!.Value];
         _logger.LogInformation("Adopted existing collection {CollectionName} into the provenance registry", managed.CollectionName);
-        await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+        await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         return registry.With(collection.Id, managed.Source);
     }
 
@@ -259,7 +259,7 @@ public class BuildCategoriesTask : IScheduledTask
         // resolves.
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+            await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -325,7 +325,7 @@ public class BuildCategoriesTask : IScheduledTask
         // resolves.
         if (managed.Source.Kind == CollectionSourceKind.Category)
         {
-            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category!.Name), cancellationToken).ConfigureAwait(false);
+            await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(category!.Name), cancellationToken).ConfigureAwait(false);
         }
         else
         {
@@ -474,47 +474,26 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Synchronized collection {CollectionName}: {AddedCount} added", collection.Name, idsToAdd.Count);
     }
 
-    private async Task EnsureCollectionImageAsync(BoxSet collection, string imageKey, CancellationToken cancellationToken)
+    /// <summary>
+    /// Ensures a Managed Collection's embedded tile — a category tile or the
+    /// default tile — by routing its bytes through the one poster
+    /// materialization path (<see cref="PosterMaterializer"/>): written to
+    /// disk only when the bytes differ, the Primary image re-pointed only
+    /// when the file changed or the image does not already reference it,
+    /// saved once. Idempotent by content, so a plugin upgrade replaces
+    /// whatever file is already on disk and steady-state runs do no work.
+    /// </summary>
+    private Task EnsureTileImageAsync(BoxSet collection, string imageKey, CancellationToken cancellationToken)
     {
-        var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
-        var imagePath = Path.Combine(directory, imageKey + ".jpg");
-        var bytes = CategoryImages.GetImageBytes(imageKey);
-
-        // Deploy the embedded image to disk, idempotent by content, so a
-        // plugin upgrade replaces whatever file is already on disk.
-        var wroteFile = false;
-        if (!File.Exists(imagePath))
-        {
-            Directory.CreateDirectory(directory);
-            File.WriteAllBytes(imagePath, bytes);
-            wroteFile = true;
-        }
-        else
-        {
-            var existing = File.ReadAllBytes(imagePath);
-            if (!existing.AsSpan().SequenceEqual(bytes))
-            {
-                File.WriteAllBytes(imagePath, bytes);
-                wroteFile = true;
-            }
-        }
-
-        var current = collection.GetImageInfo(ImageType.Primary, 0);
-        if (!wroteFile && current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        collection.SetImage(new ItemImageInfo
-        {
-            Path = imagePath,
-            Type = ImageType.Primary,
-            Width = CategoryImages.Width,
-            Height = CategoryImages.Height,
-            DateModified = DateTime.UtcNow
-        }, 0);
-
-        await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
+        var imagePath = Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), imageKey + ".jpg");
+        return _posterMaterializer.MaterializeAsync(
+            collection,
+            imagePath,
+            CategoryImages.GetImageBytes(imageKey),
+            CategoryImages.Width,
+            CategoryImages.Height,
+            sourceLabel: null,
+            cancellationToken);
     }
 
     /// <summary>
@@ -530,19 +509,19 @@ public class BuildCategoriesTask : IScheduledTask
     /// <item>the default tile, the last resort.</item>
     /// </list>
     /// Every source materializes into the same <c>seed-{SeedId}.jpg</c> file
-    /// with the same idempotent content-compare discipline as the category
-    /// tiles, so steady-state runs do no work and a local Seed poster that
-    /// appears later wins over an external one.
+    /// through the one poster materialization path
+    /// (<see cref="PosterMaterializer"/>), so steady-state runs do no work
+    /// and a local Seed poster that appears later wins over an external one.
     /// </summary>
     private async Task EnsureSeedPosterImageAsync(BoxSet collection, CollectionSource source, PluginConfiguration configuration, CancellationToken cancellationToken)
     {
-        var imagePath = Path.Combine(Path.Combine(_applicationPaths.DataPath, "netflix-categories"), "seed-" + source.SeedId + ".jpg");
+        var imagePath = Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), "seed-" + source.SeedId + ".jpg");
 
         // 1. The Seed's own poster, when it resolves to a local file.
         var seedImage = ResolveSeedImage(source.SeedId);
         if (seedImage is not null)
         {
-            await MaterializePosterAsync(collection, imagePath, File.ReadAllBytes(seedImage.Path), seedImage.Width, seedImage.Height, "Seed", cancellationToken).ConfigureAwait(false);
+            await _posterMaterializer.MaterializeAsync(collection, imagePath, File.ReadAllBytes(seedImage.Path), seedImage.Width, seedImage.Height, "Seed", cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -553,7 +532,7 @@ public class BuildCategoriesTask : IScheduledTask
             var tmdbBytes = await TmdbPosterClient.FindPosterAsync(source.ProviderId, source.Name, configuration.TmdbApiKey, cancellationToken).ConfigureAwait(false);
             if (tmdbBytes is not null)
             {
-                await MaterializePosterAsync(collection, imagePath, tmdbBytes, TmdbPosterClient.PosterWidth, TmdbPosterClient.PosterHeight, "TMDB", cancellationToken).ConfigureAwait(false);
+                await _posterMaterializer.MaterializeAsync(collection, imagePath, tmdbBytes, TmdbPosterClient.PosterWidth, TmdbPosterClient.PosterHeight, "TMDB", cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -572,7 +551,7 @@ public class BuildCategoriesTask : IScheduledTask
                 // The Fanart API response carries no image dimensions; the
                 // collection's Primary image is refreshed on the next library
                 // scan, so 0x0 is the honest placeholder.
-                await MaterializePosterAsync(collection, imagePath, fanartBytes, 0, 0, "Fanart.tv", cancellationToken).ConfigureAwait(false);
+                await _posterMaterializer.MaterializeAsync(collection, imagePath, fanartBytes, 0, 0, "Fanart.tv", cancellationToken).ConfigureAwait(false);
                 return;
             }
 
@@ -582,7 +561,7 @@ public class BuildCategoriesTask : IScheduledTask
         // 4. Last resort: the default tile, so every collection stays visually
         // present — never broken.
         _logger.LogInformation("Recommendation Collection {CollectionName}: no poster could be resolved (Seed {SeedId}); applying the default tile", collection.Name, source.SeedId);
-        await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+        await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -613,49 +592,6 @@ public class BuildCategoriesTask : IScheduledTask
 
         _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", id, imageInfo?.Path ?? "none");
         return null;
-    }
-
-    /// <summary>
-    /// Materializes poster bytes into the plugin data directory with
-    /// idempotent content-compare discipline: re-written only when the bytes
-    /// differ from the copy already on disk, and the collection's Primary image
-    /// re-pointed only when the file changed or the image does not already
-    /// reference it — so steady-state runs do no work. The sourceLabel ("Seed",
-    /// "TMDB", "Fanart.tv") names the resolved source in the log line.
-    /// </summary>
-    private async Task MaterializePosterAsync(BoxSet collection, string imagePath, byte[] bytes, int width, int height, string sourceLabel, CancellationToken cancellationToken)
-    {
-        var directory = Path.GetDirectoryName(imagePath)!;
-        var wroteFile = false;
-        if (!File.Exists(imagePath))
-        {
-            Directory.CreateDirectory(directory);
-            File.WriteAllBytes(imagePath, bytes);
-            wroteFile = true;
-        }
-        else if (!File.ReadAllBytes(imagePath).AsSpan().SequenceEqual(bytes))
-        {
-            File.WriteAllBytes(imagePath, bytes);
-            wroteFile = true;
-        }
-
-        var current = collection.GetImageInfo(ImageType.Primary, 0);
-        if (!wroteFile && current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
-        {
-            return;
-        }
-
-        collection.SetImage(new ItemImageInfo
-        {
-            Path = imagePath,
-            Type = ImageType.Primary,
-            Width = width,
-            Height = height,
-            DateModified = DateTime.UtcNow
-        }, 0);
-
-        await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
-        _logger.LogInformation("Applied the {Source} poster to Recommendation Collection {CollectionName}", sourceLabel, collection.Name);
     }
 
     private static List<ItemSnapshot> ToSnapshots(
