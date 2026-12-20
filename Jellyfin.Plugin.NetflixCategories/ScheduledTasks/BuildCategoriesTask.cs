@@ -168,7 +168,7 @@ public class BuildCategoriesTask : IScheduledTask
                 collection.Name = managed.CollectionName;
                 await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
                 _logger.LogInformation("Renamed collection '{PreviousName}' to '{CollectionName}' and adopted it into the provenance registry", previousName, managed.CollectionName);
-                await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
+                await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
                 return registry.With(collection.Id, managed.Source);
             }
 
@@ -176,7 +176,7 @@ public class BuildCategoriesTask : IScheduledTask
             {
                 var collection = context.BoxesetsById[managed.CollectionId!.Value];
                 _logger.LogInformation("Adopted existing collection {CollectionName} into the provenance registry", managed.CollectionName);
-                await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
+                await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
                 return registry.With(collection.Id, managed.Source);
             }
 
@@ -192,10 +192,12 @@ public class BuildCategoriesTask : IScheduledTask
 
                 context.BoxesetsById[collection.Id] = collection;
                 _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
-                if (managed.Source.Kind == CollectionSourceKind.Category)
-                {
-                    await EnsureCollectionImageAsync(collection, managed.Source.Name, cancellationToken).ConfigureAwait(false);
-                }
+                // Category collections carry their category tile; Recommendation
+                // Collections (Seed sources) carry the default fallback tile.
+                var imageKey = managed.Source.Kind == CollectionSourceKind.Category
+                    ? CategoryImages.GetKeyForCategory(managed.Source.Name)
+                    : CategoryImages.DefaultImageKey;
+                await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
 
                 return registry.With(collection.Id, managed.Source);
             }
@@ -216,7 +218,7 @@ public class BuildCategoriesTask : IScheduledTask
 
                     var matches = CategoryEngine.SelectMatches(context.Snapshots, ToRule(category), context.Configuration.MaxItemsPerCategory, DateTime.UtcNow);
                     await SynchronizeCollectionAsync(collection, matches.Select(item => item.Id).ToArray(), context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
-                    await EnsureCollectionImageAsync(collection, category.Name, cancellationToken).ConfigureAwait(false);
+                    await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category.Name), cancellationToken).ConfigureAwait(false);
                     return registry.With(collection.Id, managed.Source);
                 }
 
@@ -227,6 +229,8 @@ public class BuildCategoriesTask : IScheduledTask
                 }
 
                 await SynchronizeCollectionAsync(collection, seedPlan.MemberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+                // Recommendation Collections present with the default fallback tile.
+                await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
                 return registry.With(collection.Id, managed.Source);
             }
 
@@ -360,12 +364,11 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Synchronized collection {CollectionName}: {AddedCount} added", collection.Name, idsToAdd.Count);
     }
 
-    private async Task EnsureCollectionImageAsync(BoxSet collection, string categoryName, CancellationToken cancellationToken)
+    private async Task EnsureCollectionImageAsync(BoxSet collection, string imageKey, CancellationToken cancellationToken)
     {
-        var key = CategoryImages.GetKeyForCategory(categoryName);
         var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
-        var imagePath = Path.Combine(directory, key + ".jpg");
-        var bytes = CategoryImages.GetImageBytes(key);
+        var imagePath = Path.Combine(directory, imageKey + ".jpg");
+        var bytes = CategoryImages.GetImageBytes(imageKey);
 
         // Deploy the embedded image to disk, idempotent by content, so a
         // plugin upgrade replaces whatever file is already on disk.
