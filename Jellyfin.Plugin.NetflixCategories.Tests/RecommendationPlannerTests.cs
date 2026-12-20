@@ -298,6 +298,26 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
+    public void Plan_CapsMembersAtFiveHundred()
+    {
+        // The shared member cap, same rule as the Category Engine: a requested
+        // cap above 500 behaves as 500.
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var candidates = Enumerable.Range(0, 501)
+            .Select(i => Item(name: $"Candidate {i:D3}", genres: ["Drama"]))
+            .ToList();
+        var items = new List<ItemSnapshot> { seed };
+        items.AddRange(candidates);
+
+        var plans = Plan(items, maxItems: 1000);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(500, plan.MemberIds.Count);
+        Assert.Equal(candidates[0].Id, plan.MemberIds[0]);
+        Assert.DoesNotContain(candidates[500].Id, plan.MemberIds);
+    }
+
+    [Fact]
     public void Plan_ProducesAnEmptyPlanWhenDisabled()
     {
         var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));

@@ -232,6 +232,7 @@ public class ManagedCollectionPlannerTests
         var delete = Assert.Single(plan, plan => plan.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Equal(collection.Id, delete.CollectionId);
         Assert.Equal(agedOutSeedId, delete.Source.SeedId);
+        Assert.Equal("Because You Watched Severance", delete.CollectionName);
     }
 
     [Fact]
