@@ -217,7 +217,9 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <summary>
     /// Create: creates a fresh Managed Collection for the source's current
-    /// membership and registers it.
+    /// membership and registers it. A Seed whose BYW plan has zero matching
+    /// unwatched candidates is suppressed instead of created — see the guard
+    /// below.
     /// </summary>
     private async Task<ProvenanceRegistry> ApplyCreateAsync(
         ManagedCollectionPlan managed,
@@ -226,6 +228,22 @@ public class BuildCategoriesTask : IScheduledTask
         CancellationToken cancellationToken)
     {
         var memberIds = ResolveMemberIds(managed, context, null) ?? [];
+
+        // A Seed with no matching unwatched candidates gets no collection yet:
+        // an empty BoxSet would register an entry Jellyfin hides from every
+        // hierarchy view and run the external poster chain for a collection
+        // nobody can see. Absence from the registry IS the suppressed state —
+        // the planner keeps emitting the Create plan, and the ordinary Create
+        // path runs on a later run as soon as a candidate appears. Registered
+        // collections that later empty out are untouched (Keep path); Category
+        // sources are unaffected — an empty Category collection is a visible,
+        // deliberate statement that the rule matches nothing today.
+        if (managed.Source.Kind == CollectionSourceKind.Seed && memberIds.Count == 0)
+        {
+            _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} has no matching unwatched candidates yet; suppressing the empty collection", managed.CollectionName, managed.Source.SeedId);
+            return registry;
+        }
+
         var collection = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
         {
             Name = managed.CollectionName,

@@ -45,7 +45,7 @@ Each Category has an `Enabled` flag (default: on). A **Disabled Category** is fr
 
 ## "Because You Watched" Recommendation Collections
 
-Each run picks **Seeds** — the most recently Watched items inside a lookback window — and builds one Recommendation Collection per Seed, named "Because You Watched {Title}". Members are items no user has Watched, ranked by similarity to the Seed: 3 points per shared genre plus 2 points per shared cast/crew person; candidates with no overlap are dropped.
+Each run picks **Seeds** — the most recently Watched items inside a lookback window — and builds one Recommendation Collection per Seed, named "Because You Watched {Title}". Members are items no user has Watched, ranked by similarity to the Seed: 3 points per shared genre plus 2 points per shared cast/crew person; candidates with no overlap are dropped. A Seed with zero matching candidates gets no collection: empty Recommendation Collections are suppressed rather than created, and the collection is created — through the ordinary creation path — on a later run as soon as a matching candidate appears.
 
 Three settings on the plugin settings page control the feature:
 
