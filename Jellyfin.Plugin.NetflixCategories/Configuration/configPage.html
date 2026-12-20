@@ -17,6 +17,11 @@
         </label>
 
         <label class="checkboxContainer">
+          <input is="emby-checkbox" type="checkbox" id="EnableOrphanCleanup" />
+          <span>Delete Orphaned Collections: managed collections whose Category was removed or whose Seed aged out</span>
+        </label>
+
+        <label class="checkboxContainer">
           <input is="emby-checkbox" type="checkbox" id="EnableRecommendationCollections" />
           <span>Build "Because You Watched" Recommendation Collections</span>
         </label>
@@ -98,6 +103,7 @@
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
           document.querySelector('#MaxItemsPerCategory').value = config.MaxItemsPerCategory || 50;
           document.querySelector('#RemoveItemsThatNoLongerMatch').checked = config.RemoveItemsThatNoLongerMatch !== false;
+          document.querySelector('#EnableOrphanCleanup').checked = config.EnableOrphanCleanup !== false;
           document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
           document.querySelector('#RecommendationSeedCount').value = config.RecommendationSeedCount || 5;
           document.querySelector('#RecommendationLookbackDays').value = config.RecommendationLookbackDays || 30;
@@ -135,6 +141,7 @@
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
           config.MaxItemsPerCategory = parseInt(document.querySelector('#MaxItemsPerCategory').value, 10) || 50;
           config.RemoveItemsThatNoLongerMatch = document.querySelector('#RemoveItemsThatNoLongerMatch').checked;
+          config.EnableOrphanCleanup = document.querySelector('#EnableOrphanCleanup').checked;
           config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;
           config.RecommendationSeedCount = parseInt(document.querySelector('#RecommendationSeedCount').value, 10) || 5;
           config.RecommendationLookbackDays = parseInt(document.querySelector('#RecommendationLookbackDays').value, 10) || 30;

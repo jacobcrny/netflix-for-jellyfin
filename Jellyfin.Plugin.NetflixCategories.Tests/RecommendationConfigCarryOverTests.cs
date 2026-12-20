@@ -6,13 +6,14 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// <summary>
 /// Configuration carry-over: a 1.2.1-era global configuration — carrying its now
 /// removed <c>CollectionPrefix</c> element and lacking the Recommendation
-/// Collections fields — still deserializes: XmlSerializer ignores the unknown
-/// prefix element, and the new global fields take safe defaults (feature on,
-/// 5 Seeds, 30-day lookback). The real PluginConfiguration's base type lives in
-/// a Jellyfin assembly that is absent from the test runtime, so a stand-in
-/// mirrors its global shape — the same pattern as
-/// <see cref="CategoryDefinitionCarryOverTests"/> — and the new fields' defaults
-/// come from the engine's own constants, which PluginConfiguration also uses.
+/// Collections and orphan-cleanup fields — still deserializes: XmlSerializer
+/// ignores the unknown prefix element, and the new global fields take safe
+/// defaults (recommendations on, orphan cleanup on, 5 Seeds, 30-day lookback).
+/// The real PluginConfiguration's base type lives in a Jellyfin assembly that is
+/// absent from the test runtime, so a stand-in mirrors its global shape — the
+/// same pattern as <see cref="CategoryDefinitionCarryOverTests"/> — and the new
+/// fields' defaults come from the engine's own constants, which
+/// PluginConfiguration also uses.
 /// </summary>
 public class RecommendationConfigCarryOverTests
 {
@@ -41,6 +42,10 @@ public class RecommendationConfigCarryOverTests
         Assert.True(configuration.EnableRecommendationCollections);
         Assert.Equal(RecommendationSettings.DefaultSeedCount, configuration.RecommendationSeedCount);
         Assert.Equal(RecommendationSettings.DefaultLookbackDays, configuration.RecommendationLookbackDays);
+
+        // Orphan cleanup defaults on: upgrading configurations delete Orphaned
+        // Collections without any manual step (spec story: cleanup on by default).
+        Assert.True(configuration.EnableOrphanCleanup);
     }
 
     [Fact]
@@ -53,9 +58,9 @@ public class RecommendationConfigCarryOverTests
     /// <summary>
     /// Stand-in for the serialized configuration document's global fields; mirrors
     /// PluginConfiguration's current global shape — the 1.2.1-era fields minus the
-    /// removed CollectionPrefix, plus the Recommendation fields with identical
-    /// defaults. Named ConfigurationFile so the XML root element matches, as in
-    /// CategoryDefinitionCarryOverTests.
+    /// removed CollectionPrefix, plus the Recommendation and orphan-cleanup fields
+    /// with identical defaults. Named ConfigurationFile so the XML root element
+    /// matches, as in CategoryDefinitionCarryOverTests.
     /// </summary>
     public class ConfigurationFile
     {
@@ -68,5 +73,7 @@ public class RecommendationConfigCarryOverTests
         public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;
 
         public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
+
+        public bool EnableOrphanCleanup { get; set; } = true;
     }
 }

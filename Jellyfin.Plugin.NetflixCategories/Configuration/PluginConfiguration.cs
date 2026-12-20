@@ -41,6 +41,14 @@ public class PluginConfiguration : BasePluginConfiguration
     /// predating this field keep the default.
     /// </summary>
     public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
+
+    /// <summary>
+    /// Gets or sets a value indicating whether Orphaned Collections — Managed Collections whose Category was removed
+    /// from configuration or whose Seed aged out of the lookback window — are deleted during runs. Defaults to
+    /// <see langword="true"/>; configurations predating this field keep cleanup on. When off, Orphaned Collections
+    /// are still planned and logged, but nothing is deleted.
+    /// </summary>
+    public bool EnableOrphanCleanup { get; set; } = true;
 }
 
 /// <summary>
