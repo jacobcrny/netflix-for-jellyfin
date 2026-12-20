@@ -235,11 +235,16 @@ public class BuildCategoriesTask : IScheduledTask
         context.BoxesetsById[collection.Id] = collection;
         _logger.LogInformation("Created collection {CollectionName} with {ItemCount} items", managed.CollectionName, memberIds.Count);
         // Category collections carry their category tile; Recommendation
-        // Collections (Seed sources) carry the default fallback tile.
-        var imageKey = managed.Source.Kind == CollectionSourceKind.Category
-            ? CategoryImages.GetKeyForCategory(managed.Source.Name)
-            : CategoryImages.DefaultImageKey;
-        await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
+        // Collections (Seed sources) carry their Seed's poster, falling back
+        // to the default tile when the Seed's poster is unresolvable.
+        if (managed.Source.Kind == CollectionSourceKind.Category)
+        {
+            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await EnsureSeedPosterImageAsync(collection, managed.Source.SeedId, cancellationToken).ConfigureAwait(false);
+        }
 
         return registry.With(collection.Id, managed.Source);
     }
@@ -280,11 +285,17 @@ public class BuildCategoriesTask : IScheduledTask
 
         await SynchronizeCollectionAsync(collection, memberIds, context.Configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
         // Category collections carry their category tile; Recommendation
-        // Collections (Seed sources) carry the default fallback tile.
-        var imageKey = managed.Source.Kind == CollectionSourceKind.Category
-            ? CategoryImages.GetKeyForCategory(category!.Name)
-            : CategoryImages.DefaultImageKey;
-        await EnsureCollectionImageAsync(collection, imageKey, cancellationToken).ConfigureAwait(false);
+        // Collections (Seed sources) carry their Seed's poster, falling back
+        // to the default tile when the Seed's poster is unresolvable.
+        if (managed.Source.Kind == CollectionSourceKind.Category)
+        {
+            await EnsureCollectionImageAsync(collection, CategoryImages.GetKeyForCategory(category!.Name), cancellationToken).ConfigureAwait(false);
+        }
+        else
+        {
+            await EnsureSeedPosterImageAsync(collection, managed.Source.SeedId, cancellationToken).ConfigureAwait(false);
+        }
+
         return registry.With(collection.Id, managed.Source);
     }
 
@@ -468,6 +479,88 @@ public class BuildCategoriesTask : IScheduledTask
         }, 0);
 
         await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Applies a Recommendation Collection's poster: the Primary image of its
+    /// Seed, materialized under the plugin data directory with the same
+    /// idempotent content-compare discipline as the category tiles — re-copied
+    /// when the Seed's poster changed on disk, untouched when nothing changed.
+    /// Falls back to the default tile when the Seed item is missing, its
+    /// Primary image does not resolve, or the image points at no file on disk,
+    /// so every collection stays visually present — never broken.
+    /// </summary>
+    private async Task EnsureSeedPosterImageAsync(BoxSet collection, Guid? seedId, CancellationToken cancellationToken)
+    {
+        // Resolve the Seed's Primary image to a file that exists on disk: the
+        // Seed item must still be in the library, and a remote-only or missing
+        // image does not resolve.
+        ItemImageInfo? seedImage = null;
+        if (seedId is { } id)
+        {
+            var seed = _libraryManager.GetItemById(id);
+            if (seed is null)
+            {
+                _logger.LogDebug("Seed {SeedId} no longer exists in the library", id);
+            }
+            else
+            {
+                var imageInfo = seed.GetImageInfo(ImageType.Primary, 0);
+                if (imageInfo is not null && !string.IsNullOrWhiteSpace(imageInfo.Path) && File.Exists(imageInfo.Path))
+                {
+                    seedImage = imageInfo;
+                }
+                else
+                {
+                    _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", id, imageInfo?.Path ?? "none");
+                }
+            }
+        }
+
+        if (seedImage is null)
+        {
+            _logger.LogInformation("Recommendation Collection {CollectionName}: Seed {SeedId} has no usable poster; applying the default tile", collection.Name, seedId);
+            await EnsureCollectionImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
+        var imagePath = Path.Combine(directory, "seed-" + seedId + ".jpg");
+
+        // Materialize the Seed's poster into the plugin data directory,
+        // idempotent by content: re-copy only when the source bytes differ
+        // from the copy already on disk, so steady-state runs do no work.
+        var sourceBytes = File.ReadAllBytes(seedImage.Path);
+        var wroteFile = false;
+        if (!File.Exists(imagePath))
+        {
+            Directory.CreateDirectory(directory);
+            File.WriteAllBytes(imagePath, sourceBytes);
+            wroteFile = true;
+        }
+        else if (!File.ReadAllBytes(imagePath).AsSpan().SequenceEqual(sourceBytes))
+        {
+            File.WriteAllBytes(imagePath, sourceBytes);
+            wroteFile = true;
+        }
+
+        var current = collection.GetImageInfo(ImageType.Primary, 0);
+        if (!wroteFile && current is not null && string.Equals(current.Path, imagePath, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        collection.SetImage(new ItemImageInfo
+        {
+            Path = imagePath,
+            Type = ImageType.Primary,
+            Width = seedImage.Width,
+            Height = seedImage.Height,
+            DateModified = DateTime.UtcNow
+        }, 0);
+
+        await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
+        _logger.LogInformation("Applied the poster of Seed {SeedId} to Recommendation Collection {CollectionName}", seedId, collection.Name);
     }
 
     private static List<ItemSnapshot> ToSnapshots(

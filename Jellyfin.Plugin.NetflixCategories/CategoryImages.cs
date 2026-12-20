@@ -14,7 +14,8 @@ public static class CategoryImages
 
     /// <summary>
     /// Fallback image key: the tile applied when a Managed Collection has no
-    /// dedicated category artwork — including every Recommendation Collection.
+    /// dedicated category artwork — including Recommendation Collections whose
+    /// Seed poster cannot be resolved.
     /// </summary>
     public const string DefaultImageKey = "default";
 
