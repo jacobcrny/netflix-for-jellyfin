@@ -1,3 +1,4 @@
+using Jellyfin.Plugin.NetflixCategories.Engine;
 using MediaBrowser.Model.Plugins;
 
 namespace Jellyfin.Plugin.NetflixCategories.Configuration;
@@ -26,6 +27,25 @@ public class PluginConfiguration : BasePluginConfiguration
     /// Gets or sets the configured categories.
     /// </summary>
     public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();
+
+    /// <summary>
+    /// Gets or sets a value indicating whether "Because You Watched" Recommendation Collections are built. Defaults to
+    /// <see langword="true"/>; configurations predating this field keep the feature on.
+    /// </summary>
+    public bool EnableRecommendationCollections { get; set; } = true;
+
+    /// <summary>
+    /// Gets or sets how many of the most recently Watched items seed Recommendation Collections. Defaults to
+    /// <see cref="RecommendationSettings.DefaultSeedCount"/>; configurations predating this field keep the default.
+    /// </summary>
+    public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;
+
+    /// <summary>
+    /// Gets or sets the size of the Seed lookback window, in days: only items Watched within the window can seed a
+    /// Recommendation Collection. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
+    /// predating this field keep the default.
+    /// </summary>
+    public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
 }
 
 /// <summary>
