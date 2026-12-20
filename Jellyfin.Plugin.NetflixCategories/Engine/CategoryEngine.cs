@@ -8,7 +8,7 @@ public static class CategoryEngine
 {
     /// <summary>
     /// Selects the items that satisfy every rule of the category, in sort order,
-    /// capped at <paramref name="maxItems"/> (clamped to the range 1-500).
+    /// capped at <paramref name="maxItems"/> (clamped by <see cref="MemberCap.Clamp"/>).
     /// </summary>
     /// <param name="items">The candidate item snapshots.</param>
     /// <param name="rule">The category's rules.</param>
@@ -39,7 +39,7 @@ public static class CategoryEngine
             _ => filtered.OrderByDescending(GetPremiereOrCreatedDate).ThenByDescending(i => i.CommunityRating ?? 0)
         };
 
-        return sorted.Take(Math.Clamp(maxItems, 1, 500)).ToList();
+        return sorted.Take(MemberCap.Clamp(maxItems)).ToList();
     }
 
     private static string SortKey(string? sortBy) => (sortBy ?? string.Empty).Trim().ToLowerInvariant();

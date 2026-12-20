@@ -38,7 +38,9 @@ public static class RecommendationPlanner
     private const int PersonWeight = 2;
 
     /// <summary>
-    /// Upper bound on the number of Seeds a single run plans for.
+    /// Upper bound on the number of Seeds a single run plans for. Distinct from
+    /// the shared member cap (<see cref="MemberCap"/>), which caps the members
+    /// of each collection.
     /// </summary>
     private const int MaxSeedCount = 50;
 
@@ -47,7 +49,7 @@ public static class RecommendationPlanner
     /// </summary>
     /// <param name="items">The candidate item snapshots (the whole library view the adapter gathered).</param>
     /// <param name="settings">The Recommendation Collections settings; a disabled setting yields an empty plan.</param>
-    /// <param name="maxItemsPerCategory">The global per-collection cap, clamped to the range 1-500 like <see cref="CategoryEngine.SelectMatches"/>.</param>
+    /// <param name="maxItemsPerCategory">The global per-collection cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
     /// <returns>One plan per Seed, most recent Seed first, each with its collection name and ranked member ids.</returns>
     public static IReadOnlyList<RecommendationCollectionPlan> Plan(
@@ -79,7 +81,7 @@ public static class RecommendationPlanner
             .Where(item => !item.Watched && !seedIds.Contains(item.Id))
             .ToList();
 
-        var cap = Math.Clamp(maxItemsPerCategory, 1, 500);
+        var cap = MemberCap.Clamp(maxItemsPerCategory);
 
         return seeds
             .Select(seed => new RecommendationCollectionPlan(
