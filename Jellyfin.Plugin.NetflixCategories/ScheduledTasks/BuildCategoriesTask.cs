@@ -118,7 +118,7 @@ public class BuildCategoriesTask : IScheduledTask
             progress.Report(((index + 1) / (double)plan.Count) * 100D);
         }
 
-        registry = PruneStaleRegistryEntries(registry, context, plan);
+        registry = PruneStaleRegistryEntries(registry, context);
 
         // Saved once at the end of the run, atomically. A crash mid-run loses the
         // registrations, and the next run re-migrates idempotently.
@@ -149,8 +149,9 @@ public class BuildCategoriesTask : IScheduledTask
     /// Applies one planned lifecycle action and returns the updated registry:
     /// rename-adopt and adopt register existing collections, create registers the
     /// new collection, keep refreshes the registration (and syncs membership only
-    /// while the source is active), and delete is planning only — the adapter
-    /// deletes nothing (ticket #11 executes Orphaned Collection cleanup).
+    /// while the source is active), and delete removes the collection and drops
+    /// its registry entry when orphan cleanup is enabled (ticket #11 executes
+    /// Orphaned Collection cleanup behind the EnableOrphanCleanup toggle).
     /// </summary>
     private async Task<ProvenanceRegistry> ApplyPlanAsync(
         ManagedCollectionPlan managed,
@@ -232,11 +233,41 @@ public class BuildCategoriesTask : IScheduledTask
             case ManagedCollectionOutcome.Delete:
             default:
             {
-                // Orphaned Collection: its Category was removed, or its Seed aged
-                // out. Planning only — deletion and registry-entry removal are
-                // ticket #11's job; nothing is deleted here.
-                _logger.LogInformation("Planned cleanup of Orphaned Collection {CollectionName} (deletion is not performed yet)", managed.CollectionName);
-                return registry;
+                // Orphaned Collection: its Category was removed from configuration,
+                // or its Seed aged out of the lookback window. Execution is gated by
+                // the global EnableOrphanCleanup toggle (default on); when it is off,
+                // nothing is deleted and the collection is kept for inspection.
+                if (!context.Configuration.EnableOrphanCleanup)
+                {
+                    _logger.LogInformation("Orphan cleanup is disabled; keeping Orphaned Collection {CollectionName} ({CollectionId}) — no deletion performed", managed.CollectionName, managed.CollectionId);
+                    return registry;
+                }
+
+                if (managed.CollectionId is not { } collectionId)
+                {
+                    // Defensive: a Delete plan always targets a registered collection id.
+                    return registry;
+                }
+
+                var reason = managed.Source.Kind == CollectionSourceKind.Category
+                    ? "its Category was removed from configuration"
+                    : "its Seed aged out of the lookback window";
+
+                // Re-verify the collection still exists before deleting: it may have
+                // been hand-deleted since the run's library snapshot. Either way the
+                // registry entry is dropped — a delete for a collection that is
+                // already gone simply removes the stale entry.
+                if (context.BoxesetsById.TryGetValue(collectionId, out var orphan))
+                {
+                    _libraryManager.DeleteItem(orphan, new DeleteOptions());
+                    _logger.LogInformation("Deleted Orphaned Collection {CollectionName} ({CollectionId}): {Reason}", orphan.Name, collectionId, reason);
+                }
+                else
+                {
+                    _logger.LogInformation("Orphaned Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry ({Reason})", managed.CollectionName, collectionId, reason);
+                }
+
+                return registry.Without(collectionId);
             }
         }
     }
@@ -264,23 +295,22 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Drops registry entries whose collection no longer exists and that no plan
-    /// marked for cleanup — stale registrations left behind when a managed
-    /// collection was deleted by hand or re-created under a new id. Entries
-    /// planned for deletion are kept so ticket #11 can still clean them up.
+    /// Drops registry entries whose collection no longer exists — stale
+    /// registrations left behind when a managed collection was deleted by hand or
+    /// re-created under a new id. Executed cleanups have already dropped their
+    /// entries via <see cref="ProvenanceRegistry.Without"/>, and delete-planned
+    /// entries whose collection was hand-deleted out from under the plugin are
+    /// stale too, so every entry whose collection is absent from the run's
+    /// library snapshot is pruned, regardless of plan.
     /// </summary>
-    private ProvenanceRegistry PruneStaleRegistryEntries(ProvenanceRegistry registry, BuildContext context, IReadOnlyList<ManagedCollectionPlan> plan)
+    private ProvenanceRegistry PruneStaleRegistryEntries(ProvenanceRegistry registry, BuildContext context)
     {
         var liveIds = context.BoxesetsById.Keys.ToHashSet();
-        var deletionPlanned = plan
-            .Where(item => item.Outcome == ManagedCollectionOutcome.Delete && item.CollectionId is not null)
-            .Select(item => item.CollectionId!.Value)
-            .ToHashSet();
 
         var pruned = registry;
         foreach (var collectionId in registry.Entries.Keys.ToList())
         {
-            if (liveIds.Contains(collectionId) || deletionPlanned.Contains(collectionId))
+            if (liveIds.Contains(collectionId))
             {
                 continue;
             }

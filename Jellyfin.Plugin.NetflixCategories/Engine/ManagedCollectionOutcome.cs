@@ -17,8 +17,9 @@ public enum ManagedCollectionOutcome
     /// <summary>
     /// Registered, but its source is gone (the Category was removed from
     /// configuration, or the Seed aged out of the plan): an Orphaned Collection.
-    /// Planning only — deleting the collection and dropping the registry entry is
-    /// ticket #11's job; the adapter must not delete anything yet.
+    /// Planning only — whether the adapter executes the cleanup is decided by the
+    /// global orphan-cleanup toggle (ticket #11); when it is off, the collection
+    /// is kept and only logged.
     /// </summary>
     Delete,
 

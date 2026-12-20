@@ -3,7 +3,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <summary>
 /// One planned lifecycle action for a managed collection, as produced by the
 /// <see cref="ManagedCollectionPlanner"/>. The plan is pure data — applying it
-/// (renaming, adopting, creating, synchronizing, and later deleting) is the
+/// (renaming, adopting, creating, synchronizing, and deleting) is the
 /// adapter's job.
 /// </summary>
 /// <param name="Outcome">The lifecycle outcome for this collection.</param>

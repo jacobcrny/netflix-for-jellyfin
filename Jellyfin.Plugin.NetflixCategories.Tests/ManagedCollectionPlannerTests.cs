@@ -70,6 +70,28 @@ public class ManagedCollectionPlannerTests
     }
 
     [Fact]
+    public void Plan_KeepsADisabledCategorysCollectionWhileCleaningUpOtherOrphanedCollections()
+    {
+        // Cleanup sweeps the whole registry in one pass, but a Disabled Category
+        // still configured is frozen: its collection is kept even while other
+        // Orphaned Collections in the same run are Delete candidates.
+        var disabled = Collection("Horror");
+        var orphan = Collection("Comedies");
+        var registry = Registry(
+            (disabled.Id, CategorySource("Horror")),
+            (orphan.Id, CategorySource("Comedies")));
+
+        var plan = Plan(registry, [Category("Horror", enabled: false), Category("Dramas")], [disabled, orphan]);
+
+        var keep = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Keep);
+        Assert.Equal(disabled.Id, keep.CollectionId);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(orphan.Id, delete.CollectionId);
+        Assert.Equal("Comedies", delete.Source.Name);
+    }
+
+    [Fact]
     public void Plan_KeepsARegisteredSeedStillInCurrentPlan()
     {
         var seedId = Guid.NewGuid();
@@ -111,6 +133,23 @@ public class ManagedCollectionPlannerTests
         var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
         Assert.Equal(collection.Id, delete.CollectionId);
         Assert.Equal("Horror", delete.Source.Name);
+    }
+
+    [Fact]
+    public void Plan_DeletesARemovedCategorysCollectionEvenThoughDisabledCategoriesAreFrozen()
+    {
+        // Disabled applies to configured Categories only: a Category removed from
+        // configuration has no Disabled state, so its registered collection is
+        // always a cleanup candidate — a Disabled Category elsewhere in the
+        // configuration does not protect it.
+        var orphan = Collection("Horror");
+        var registry = Registry((orphan.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Dramas", enabled: false)], [orphan]);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(orphan.Id, delete.CollectionId);
+        Assert.DoesNotContain(plan, item => item.Outcome == ManagedCollectionOutcome.Keep);
     }
 
     [Fact]
@@ -282,6 +321,23 @@ public class ManagedCollectionPlannerTests
     }
 
     // ---- Hand-made collection safety ----
+
+    [Fact]
+    public void Plan_NeverDeletesHandMadeCollectionsEvenWhenTheirNameMatchesARemovedCategory()
+    {
+        // Cleanup deletes only registry-registered collections: an unregistered
+        // (hand-made) collection is never a Delete candidate — even when its name
+        // matches a Category that was removed from configuration.
+        var registered = Collection("Horror");
+        var handMade = Collection("Horror");
+        var registry = Registry((registered.Id, CategorySource("Horror")));
+
+        var plan = Plan(registry, [Category("Dramas")], [registered, handMade]);
+
+        var delete = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Delete);
+        Assert.Equal(registered.Id, delete.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+    }
 
     [Fact]
     public void Plan_NeverTouchesHandMadeCollectionsOnTheFirstRun()

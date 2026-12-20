@@ -24,7 +24,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// Frozen semantics are honored: a Disabled Category's collection is Keep — never
 /// a cleanup candidate. Only removed Categories and (when Recommendation
 /// Collections are enabled) Seeds aged out of the current plan produce Delete.
-/// Delete is planning only: the adapter logs it and deletes nothing (ticket #11).
+/// Delete is planning only: whether the adapter executes the deletion is decided
+/// by the global orphan-cleanup toggle (ticket #11), not by the planner.
 /// </para>
 /// <para>
 /// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
