@@ -1,10 +1,14 @@
+using Jellyfin.Plugin.NetflixCategories.Configuration;
 using Jellyfin.Plugin.NetflixCategories.Engine;
 
 namespace Jellyfin.Plugin.NetflixCategories.Tests;
 
 /// <summary>
 /// External-behaviour tests for the pure Category Engine: snapshots + config in,
-/// ordered selections out. No Jellyfin types or mocks are involved.
+/// ordered selections out. Rules are built through the real
+/// <see cref="CategoryRuleTranslation"/> — the same translation the adapter uses —
+/// so these tests exercise the real definition-to-rule pipeline, not a mirrored
+/// shape. No Jellyfin types or mocks are involved.
 /// </summary>
 public class CategoryEngineTests
 {
@@ -41,7 +45,20 @@ public class CategoryEngineTests
         string[]? excludeTags = null,
         int? yearMin = null,
         int? yearMax = null,
-        bool unwatchedOnly = false) => new(itemType, genres ?? [], tags ?? [], maxAgeDays, minRating, sortBy, excludeGenres ?? [], excludeTags ?? [], yearMin, yearMax, unwatchedOnly);
+        bool unwatchedOnly = false) => CategoryRuleTranslation.Translate(new CategoryDefinition
+        {
+            ItemType = itemType,
+            Genres = genres ?? [],
+            Tags = tags ?? [],
+            MaxAgeDays = maxAgeDays,
+            MinCommunityRating = minRating,
+            SortBy = sortBy,
+            ExcludeGenres = excludeGenres ?? [],
+            ExcludeTags = excludeTags ?? [],
+            YearMin = yearMin,
+            YearMax = yearMax,
+            UnwatchedOnly = unwatchedOnly,
+        });
 
     private static IReadOnlyList<Guid> SelectIds(IEnumerable<ItemSnapshot> items, CategoryRule rule, int maxItems = 500) =>
         CategoryEngine.SelectMatches(items, rule, maxItems, Now).Select(i => i.Id).ToList();

@@ -17,7 +17,7 @@ public class ManagedCollectionPlannerTests
     private static CategorySnapshot Category(string name, bool enabled = true, CategoryRule? rule = null) => new(name, enabled, rule);
 
     private static CategoryRule Rule(string genres = "Horror") => new(
-        "Both", [genres], [], null, null, "CommunityRating", [], [], null, null);
+        CategoryItemTypeFilter.Both, [genres], [], null, null, CategorySortOrder.CommunityRating, [], [], null, null);
 
     private static CollectionSnapshot Collection(string name, Guid? id = null) => new(id ?? Guid.NewGuid(), name);
 

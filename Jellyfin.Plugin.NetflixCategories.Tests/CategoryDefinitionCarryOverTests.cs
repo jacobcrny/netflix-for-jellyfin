@@ -165,6 +165,26 @@ public class CategoryDefinitionCarryOverTests
     }
 
     /// <summary>
+    /// Configurations carry hand-edited strings: an unknown item-type filter or
+    /// sort mode translates to the safe default (both kinds, newest-first
+    /// premiere order) rather than dropping every item or failing the run.
+    /// </summary>
+    [Fact]
+    public void UnknownRuleStrings_TranslateToSafeDefaults()
+    {
+        var definition = new CategoryDefinition
+        {
+            ItemType = "Whatever",
+            SortBy = "Surprise",
+        };
+
+        var rule = CategoryRuleTranslation.Translate(definition);
+
+        Assert.Equal(CategoryItemTypeFilter.Both, rule.ItemType);
+        Assert.Equal(CategorySortOrder.PremiereDate, rule.SortBy);
+    }
+
+    /// <summary>
     /// The translation carries every persisted field of a CategoryDefinition onto
     /// the engine's CategoryRule — including the newer exclude, year-window, and
     /// UnwatchedOnly fields — so a definition round-trips through the seam whole.
@@ -190,12 +210,12 @@ public class CategoryDefinitionCarryOverTests
 
         var rule = CategoryRuleTranslation.Translate(definition);
 
-        Assert.Equal("Movie", rule.ItemType);
+        Assert.Equal(CategoryItemTypeFilter.Movie, rule.ItemType);
         Assert.Equal(["Action", "Adventure"], rule.Genres);
         Assert.Equal(["Kids"], rule.Tags);
         Assert.Equal(30, rule.MaxAgeDays);
         Assert.Equal(7.0F, rule.MinCommunityRating);
-        Assert.Equal("CommunityRating", rule.SortBy);
+        Assert.Equal(CategorySortOrder.CommunityRating, rule.SortBy);
         Assert.Equal(["Thriller"], rule.ExcludeGenres);
         Assert.Equal(["Archive"], rule.ExcludeTags);
         Assert.Equal(1990, rule.YearMin);

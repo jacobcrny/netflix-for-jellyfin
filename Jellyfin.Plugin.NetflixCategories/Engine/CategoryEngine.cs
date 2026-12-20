@@ -31,18 +31,16 @@ public static class CategoryEngine
             && MatchesRating(item, rule.MinCommunityRating)
             && MatchesUnwatchedOnly(item, rule.UnwatchedOnly));
 
-        IEnumerable<ItemSnapshot> sorted = SortKey(rule.SortBy) switch
+        IEnumerable<ItemSnapshot> sorted = rule.SortBy switch
         {
-            "communityrating" => filtered.OrderByDescending(i => i.CommunityRating ?? 0).ThenByDescending(GetPremiereOrCreatedDate),
-            "alphabetical" => filtered.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase),
-            "random" => Shuffle(filtered.ToList(), now),
+            CategorySortOrder.CommunityRating => filtered.OrderByDescending(i => i.CommunityRating ?? 0).ThenByDescending(GetPremiereOrCreatedDate),
+            CategorySortOrder.Alphabetical => filtered.OrderBy(i => i.Name, StringComparer.OrdinalIgnoreCase),
+            CategorySortOrder.Random => Shuffle(filtered.ToList(), now),
             _ => filtered.OrderByDescending(GetPremiereOrCreatedDate).ThenByDescending(i => i.CommunityRating ?? 0)
         };
 
         return sorted.Take(MemberCap.Clamp(maxItems)).ToList();
     }
-
-    private static string SortKey(string? sortBy) => (sortBy ?? string.Empty).Trim().ToLowerInvariant();
 
     /// <summary>
     /// Fisher-Yates shuffle seeded from the run's reference time, so each run
@@ -68,12 +66,12 @@ public static class CategoryEngine
         return item.PremiereDate ?? item.DateCreated;
     }
 
-    private static bool MatchesItemType(ItemSnapshot item, string itemType)
+    private static bool MatchesItemType(ItemSnapshot item, CategoryItemTypeFilter itemType)
     {
-        return itemType.Trim().ToLowerInvariant() switch
+        return itemType switch
         {
-            "movie" or "movies" => item.Kind == CategoryItemKind.Movie,
-            "series" or "show" or "shows" => item.Kind == CategoryItemKind.Series,
+            CategoryItemTypeFilter.Movie => item.Kind == CategoryItemKind.Movie,
+            CategoryItemTypeFilter.Series => item.Kind == CategoryItemKind.Series,
             _ => true
         };
     }
