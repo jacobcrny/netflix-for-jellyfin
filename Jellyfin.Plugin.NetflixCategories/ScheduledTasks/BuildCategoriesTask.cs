@@ -1,6 +1,7 @@
 using Jellyfin.Data.Enums;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.NetflixCategories.Configuration;
+using Jellyfin.Plugin.NetflixCategories.Engine;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -14,7 +15,9 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 
 /// <summary>
-/// Scheduled task that builds Netflix-like Jellyfin collections.
+/// Scheduled task that builds Netflix-like Jellyfin collections. Thin adapter: queries
+/// the library, maps items to engine snapshots, delegates selection to the
+/// <see cref="CategoryEngine"/>, and applies its decisions through the Jellyfin APIs.
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
@@ -50,7 +53,6 @@ public class BuildCategoriesTask : IScheduledTask
     {
         var configuration = Plugin.Instance?.Configuration ?? new PluginConfiguration();
         var categories = configuration.Categories.Length == 0 ? CategoryDefinition.GetDefaults() : configuration.Categories;
-        var maxItems = Math.Clamp(configuration.MaxItemsPerCategory, 1, 500);
         var prefix = string.IsNullOrWhiteSpace(configuration.CollectionPrefix) ? "Netflix - " : configuration.CollectionPrefix;
 
         _logger.LogInformation("Building {Count} Netflix Categories collections", categories.Length);
@@ -62,6 +64,8 @@ public class BuildCategoriesTask : IScheduledTask
             IsVirtualItem = false,
             OrderBy = [(ItemSortBy.SortName, SortOrder.Ascending)]
         });
+
+        var snapshots = ToSnapshots(libraryItems);
 
         var existingCollections = _libraryManager.GetItemList(new InternalItemsQuery
         {
@@ -81,9 +85,7 @@ public class BuildCategoriesTask : IScheduledTask
             }
 
             var collectionName = prefix + category.Name.Trim();
-            var matches = SelectMatches(libraryItems, category)
-                .Take(maxItems)
-                .ToList();
+            var matches = CategoryEngine.SelectMatches(snapshots, ToRule(category), configuration.MaxItemsPerCategory, DateTime.UtcNow);
 
             var collection = existingCollections.FirstOrDefault(i => string.Equals(i.Name, collectionName, StringComparison.OrdinalIgnoreCase));
             if (collection is null)
@@ -100,7 +102,7 @@ public class BuildCategoriesTask : IScheduledTask
             }
             else
             {
-                await SynchronizeCollectionAsync(collection, matches, configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
+                await SynchronizeCollectionAsync(collection, matches.Select(i => i.Id).ToArray(), configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
             }
 
             await EnsureCollectionImageAsync(collection, category, cancellationToken).ConfigureAwait(false);
@@ -124,11 +126,11 @@ public class BuildCategoriesTask : IScheduledTask
         ];
     }
 
-    private async Task SynchronizeCollectionAsync(BoxSet collection, IReadOnlyCollection<BaseItem> desiredItems, bool removeStale)
+    private async Task SynchronizeCollectionAsync(BoxSet collection, IReadOnlyCollection<Guid> desiredIds, bool removeStale)
     {
         var currentIds = collection.GetLinkedChildren().Select(i => i.Id).ToHashSet();
-        var desiredIds = desiredItems.Select(i => i.Id).ToHashSet();
-        var idsToAdd = desiredIds.Except(currentIds).ToList();
+        var desired = desiredIds.ToHashSet();
+        var idsToAdd = desired.Except(currentIds).ToList();
 
         if (idsToAdd.Count > 0)
         {
@@ -137,7 +139,7 @@ public class BuildCategoriesTask : IScheduledTask
 
         if (removeStale)
         {
-            var idsToRemove = currentIds.Except(desiredIds).ToList();
+            var idsToRemove = currentIds.Except(desired).ToList();
             if (idsToRemove.Count > 0)
             {
                 await _collectionManager.RemoveFromCollectionAsync(collection.Id, idsToRemove).ConfigureAwait(false);
@@ -191,57 +193,32 @@ public class BuildCategoriesTask : IScheduledTask
         await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
     }
 
-    private static IEnumerable<BaseItem> SelectMatches(IEnumerable<BaseItem> items, CategoryDefinition category)
+    private static List<ItemSnapshot> ToSnapshots(IEnumerable<BaseItem> items)
     {
-        var filtered = items.Where(item => MatchesItemType(item, category.ItemType)
-            && MatchesAny(item.Genres, category.Genres)
-            && MatchesAny(item.Tags, category.Tags)
-            && MatchesAge(item, category.MaxAgeDays)
-            && MatchesRating(item, category.MinCommunityRating));
-
-        return string.Equals(category.SortBy, "CommunityRating", StringComparison.OrdinalIgnoreCase)
-            ? filtered.OrderByDescending(i => i.CommunityRating ?? 0).ThenByDescending(GetPremiereOrCreatedDate)
-            : filtered.OrderByDescending(GetPremiereOrCreatedDate).ThenByDescending(i => i.CommunityRating ?? 0);
-    }
-
-    private static bool MatchesItemType(BaseItem item, string itemType)
-    {
-        return itemType.Trim().ToLowerInvariant() switch
+        var snapshots = new List<ItemSnapshot>();
+        foreach (var item in items)
         {
-            "movie" or "movies" => item.GetBaseItemKind() == BaseItemKind.Movie,
-            "series" or "show" or "shows" => item.GetBaseItemKind() == BaseItemKind.Series,
-            _ => item.GetBaseItemKind() is BaseItemKind.Movie or BaseItemKind.Series
-        };
-    }
+            var kind = item.GetBaseItemKind() switch
+            {
+                BaseItemKind.Movie => CategoryItemKind.Movie,
+                BaseItemKind.Series => CategoryItemKind.Series,
+                _ => (CategoryItemKind?)null
+            };
 
-    private static bool MatchesAny(IReadOnlyCollection<string> itemValues, IReadOnlyCollection<string> configuredValues)
-    {
-        if (configuredValues.Count == 0)
-        {
-            return true;
+            if (kind is not null)
+            {
+                snapshots.Add(new ItemSnapshot(item.Id, kind.Value, item.Genres, item.Tags, item.PremiereDate, item.DateCreated, item.CommunityRating));
+            }
         }
 
-        return itemValues.Any(itemValue => configuredValues.Any(configuredValue => string.Equals(itemValue, configuredValue, StringComparison.OrdinalIgnoreCase)));
+        return snapshots;
     }
 
-    private static bool MatchesAge(BaseItem item, int? maxAgeDays)
-    {
-        if (!maxAgeDays.HasValue)
-        {
-            return true;
-        }
-
-        var date = GetPremiereOrCreatedDate(item);
-        return date >= DateTime.UtcNow.AddDays(-maxAgeDays.Value);
-    }
-
-    private static bool MatchesRating(BaseItem item, float? minimumRating)
-    {
-        return !minimumRating.HasValue || (item.CommunityRating.HasValue && item.CommunityRating.Value >= minimumRating.Value);
-    }
-
-    private static DateTime GetPremiereOrCreatedDate(BaseItem item)
-    {
-        return item.PremiereDate ?? item.DateCreated;
-    }
+    private static CategoryRule ToRule(CategoryDefinition category) => new(
+        category.ItemType,
+        category.Genres,
+        category.Tags,
+        category.MaxAgeDays,
+        category.MinCommunityRating,
+        category.SortBy);
 }
