@@ -33,6 +33,13 @@ public class BuildCategoriesTask : IScheduledTask
     private readonly ILogger<BuildCategoriesTask> _logger;
     private readonly PosterMaterializer _posterMaterializer;
 
+    /// <remarks>
+    /// <see cref="PosterMaterializer"/> is deliberately constructed here rather
+    /// than injected: it is an internal, container-unregistered helper, and both
+    /// of its inputs — <c>IItemPersistenceService</c> and the logger — are
+    /// themselves constructor-injected above, so the dependency is visible to
+    /// the reader without adding container registrations for an internal module.
+    /// </remarks>
     public BuildCategoriesTask(
         IItemPersistenceService itemPersistenceService,
         IApplicationPaths applicationPaths,
