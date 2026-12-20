@@ -8,7 +8,7 @@
         <p>Create Netflix-like Collections such as New Releases, Trending Now, Comedies, and Binge-Worthy Shows.</p>
 
         <div class="inputContainer">
-          <input is="emby-input" type="number" min="1" max="500" id="MaxItemsPerCategory" label="Max items per category" />
+          <input is="emby-input" type="number" id="MaxItemsPerCategory" label="Max items per category" />
         </div>
 
         <label class="checkboxContainer">
@@ -27,13 +27,13 @@
         </label>
 
         <div class="inputContainer">
-          <input is="emby-input" type="number" min="1" max="50" id="RecommendationSeedCount" label="Recommendation seeds" />
-          <div class="fieldDescription">How many of the most recently Watched items seed a "Because You Watched" collection. Default: 5.</div>
+          <input is="emby-input" type="number" id="RecommendationSeedCount" label="Recommendation seeds" />
+          <div class="fieldDescription">How many of the most recently Watched items seed a "Because You Watched" collection.</div>
         </div>
 
         <div class="inputContainer">
-          <input is="emby-input" type="number" min="1" max="365" id="RecommendationLookbackDays" label="Recommendation lookback (days)" />
-          <div class="fieldDescription">Only items Watched within this many days can seed a Recommendation Collection. Default: 30.</div>
+          <input is="emby-input" type="number" id="RecommendationLookbackDays" label="Recommendation lookback (days)" />
+          <div class="fieldDescription">Only items Watched within this many days can seed a Recommendation Collection.</div>
         </div>
 
         <div class="inputContainer">
@@ -62,6 +62,24 @@
   <script type="text/javascript">
     (function () {
       const pluginId = 'f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656';
+
+      // Reflects a numeric input's value and upper bound straight from the served
+      // configuration: the page restates no default or cap of its own — the caps
+      // ride along as read-only properties of the plugin configuration, and the
+      // engine enforces the lower bounds.
+      function reflectNumber(input, value, cap) {
+        input.value = value;
+        if (typeof cap === 'number') {
+          input.max = cap;
+        }
+      }
+
+      // Reads a numeric input back on submit; an unparseable field keeps the
+      // served configuration value instead of resetting to a literal default.
+      function readNumber(input, served) {
+        const parsed = parseInt(input.value, 10);
+        return Number.isNaN(parsed) ? served : parsed;
+      }
 
       function renderCategoryToggles(categories) {
         const container = document.querySelector('#CategoryEnabledToggles');
@@ -106,12 +124,12 @@
       document.querySelector('#NetflixCategoriesConfigPage').addEventListener('pageshow', function () {
         Dashboard.showLoadingMsg();
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          document.querySelector('#MaxItemsPerCategory').value = config.MaxItemsPerCategory || 50;
+          reflectNumber(document.querySelector('#MaxItemsPerCategory'), config.MaxItemsPerCategory, config.MaxItemsPerCategoryCap);
           document.querySelector('#RemoveItemsThatNoLongerMatch').checked = config.RemoveItemsThatNoLongerMatch !== false;
           document.querySelector('#EnableOrphanCleanup').checked = config.EnableOrphanCleanup !== false;
           document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
-          document.querySelector('#RecommendationSeedCount').value = config.RecommendationSeedCount || 5;
-          document.querySelector('#RecommendationLookbackDays').value = config.RecommendationLookbackDays || 30;
+          reflectNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount, config.RecommendationSeedCountCap);
+          reflectNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays, config.RecommendationLookbackDaysCap);
           document.querySelector('#TmdbApiKey').value = config.TmdbApiKey || '';
           document.querySelector('#CategoriesJson').value = JSON.stringify(config.Categories || [], null, 2);
           renderCategoryToggles(config.Categories || []);
@@ -145,12 +163,12 @@
         }
 
         ApiClient.getPluginConfiguration(pluginId).then(function (config) {
-          config.MaxItemsPerCategory = parseInt(document.querySelector('#MaxItemsPerCategory').value, 10) || 50;
+          config.MaxItemsPerCategory = readNumber(document.querySelector('#MaxItemsPerCategory'), config.MaxItemsPerCategory);
           config.RemoveItemsThatNoLongerMatch = document.querySelector('#RemoveItemsThatNoLongerMatch').checked;
           config.EnableOrphanCleanup = document.querySelector('#EnableOrphanCleanup').checked;
           config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;
-          config.RecommendationSeedCount = parseInt(document.querySelector('#RecommendationSeedCount').value, 10) || 5;
-          config.RecommendationLookbackDays = parseInt(document.querySelector('#RecommendationLookbackDays').value, 10) || 30;
+          config.RecommendationSeedCount = readNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount);
+          config.RecommendationLookbackDays = readNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays);
           config.TmdbApiKey = document.querySelector('#TmdbApiKey').value.trim();
           config.Categories = categories;
 

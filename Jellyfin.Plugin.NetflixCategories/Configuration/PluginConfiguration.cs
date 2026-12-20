@@ -14,9 +14,10 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool RemoveItemsThatNoLongerMatch { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the maximum number of items in each generated collection.
+    /// Gets or sets the maximum number of items in each generated collection. Defaults to
+    /// <see cref="ConfigurationDefaults.DefaultMaxItemsPerCategory"/>.
     /// </summary>
-    public int MaxItemsPerCategory { get; set; } = 50;
+    public int MaxItemsPerCategory { get; set; } = ConfigurationDefaults.DefaultMaxItemsPerCategory;
 
     /// <summary>
     /// Gets or sets the configured categories.
@@ -56,6 +57,26 @@ public class PluginConfiguration : BasePluginConfiguration
     /// this field keep the source skipped. The key is never logged or committed.
     /// </summary>
     public string TmdbApiKey { get; set; } = string.Empty;
+
+    /// <summary>
+    /// Gets the shared upper bound the Max Items Per Category input reflects: the settings page
+    /// reads this instead of restating the number. Computed from the shared member cap — served
+    /// read-only with the configuration for the page; never user-editable, never persisted.
+    /// </summary>
+    public int MaxItemsPerCategoryCap => MemberCap.Max;
+
+    /// <summary>
+    /// Gets the shared upper bound the Recommendation seeds input reflects. Served read-only with
+    /// the configuration for the settings page; never user-editable, never persisted.
+    /// </summary>
+    public int RecommendationSeedCountCap => ConfigurationDefaults.MaxSeedCount;
+
+    /// <summary>
+    /// Gets the shared upper bound the Recommendation lookback-days input reflects. Served
+    /// read-only with the configuration for the settings page; never user-editable, never
+    /// persisted. The engine enforces only the lower bound (at least one day).
+    /// </summary>
+    public int RecommendationLookbackDaysCap => ConfigurationDefaults.MaxLookbackDays;
 }
 
 /// <summary>
