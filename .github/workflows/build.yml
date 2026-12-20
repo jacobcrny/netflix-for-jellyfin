@@ -17,3 +17,5 @@ jobs:
         run: dotnet restore Jellyfin.Plugin.NetflixCategories.sln
       - name: Build
         run: dotnet build Jellyfin.Plugin.NetflixCategories.sln --configuration Release --no-restore
+      - name: Test
+        run: dotnet test Jellyfin.Plugin.NetflixCategories.sln --configuration Release --no-restore
