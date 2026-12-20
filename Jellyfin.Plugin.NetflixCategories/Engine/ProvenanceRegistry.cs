@@ -36,17 +36,6 @@ public sealed record ProvenanceRegistry
     public bool IsEmpty => Entries.Count == 0;
 
     /// <summary>
-    /// Looks up the source registered for a collection.
-    /// </summary>
-    /// <param name="collectionId">The collection's identifier.</param>
-    /// <param name="source">The registered source, when the collection is registered.</param>
-    /// <returns><see langword="true"/> when the collection is registered; otherwise <see langword="false"/>.</returns>
-    public bool TryGet(Guid collectionId, out CollectionSource source)
-    {
-        return Entries.TryGetValue(collectionId, out source!);
-    }
-
-    /// <summary>
     /// Returns a new registry with the collection registered (or re-registered)
     /// under the given source. The original registry is not modified.
     /// </summary>

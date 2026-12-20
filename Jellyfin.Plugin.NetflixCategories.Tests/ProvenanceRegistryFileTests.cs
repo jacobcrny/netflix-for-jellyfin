@@ -47,8 +47,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Equal(registry.Entries.Count, loaded.Entries.Count);
         foreach (var (collectionId, source) in registry.Entries)
         {
-            Assert.True(loaded.TryGet(collectionId, out var loadedSource));
-            Assert.Equal(source, loadedSource);
+            Assert.Equal(source, loaded.Entries[collectionId]);
         }
     }
 
@@ -105,8 +104,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(2, registry.Entries.Count);
-        Assert.True(registry.TryGet(validId, out var categorySource));
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Category, "Horror"), categorySource);
+        Assert.Equal(new CollectionSource(CollectionSourceKind.Category, "Horror"), registry.Entries[validId]);
         Assert.Contains(registry.Entries.Values, source => source.Kind == CollectionSourceKind.Seed && source.SeedId == seedId);
     }
 

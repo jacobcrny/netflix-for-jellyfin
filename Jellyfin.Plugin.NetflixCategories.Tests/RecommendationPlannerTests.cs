@@ -339,7 +339,6 @@ public class RecommendationPlannerTests
         var plan = Assert.Single(plans);
         Assert.Equal(seed.Id, plan.SeedId);
         Assert.Equal("Dark Matter", plan.SeedTitle);
-        Assert.Equal(played, plan.SeedLastPlayed);
         Assert.Equal("Because You Watched Dark Matter", plan.CollectionName);
     }
 
@@ -440,7 +439,7 @@ public class RecommendationPlannerTests
 
         // Compare content, not record identity: MemberIds are fresh lists each run.
         static IEnumerable<string> Shape(IReadOnlyList<RecommendationCollectionPlan> plans) =>
-            plans.Select(plan => $"{plan.SeedId}|{plan.SeedTitle}|{plan.SeedLastPlayed:O}|{plan.CollectionName}|{string.Join(",", plan.MemberIds)}");
+            plans.Select(plan => $"{plan.SeedId}|{plan.SeedTitle}|{plan.CollectionName}|{string.Join(",", plan.MemberIds)}");
 
         Assert.Equal(Shape(first), Shape(second));
     }

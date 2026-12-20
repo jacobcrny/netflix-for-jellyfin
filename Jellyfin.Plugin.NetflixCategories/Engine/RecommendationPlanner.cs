@@ -99,7 +99,6 @@ public static class RecommendationPlanner
         new(
             seed.Id,
             seed.Name,
-            seed.LastPlayed!.Value,
             CollectionSource.RecommendationCollectionName(seed.Name),
             RankMembers(seed, candidates, cap).Select(item => item.Id).ToList());
 

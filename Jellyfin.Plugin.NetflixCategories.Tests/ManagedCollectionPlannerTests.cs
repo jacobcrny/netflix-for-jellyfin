@@ -27,7 +27,7 @@ public class ManagedCollectionPlannerTests
     private static RecommendationCollectionPlan SeedPlan(string seedTitle, Guid? seedId = null)
     {
         var id = seedId ?? Guid.NewGuid();
-        return new RecommendationCollectionPlan(id, seedTitle, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc), $"Because You Watched {seedTitle}", []);
+        return new RecommendationCollectionPlan(id, seedTitle, $"Because You Watched {seedTitle}", []);
     }
 
     private static IReadOnlyList<ManagedCollectionPlan> Plan(
