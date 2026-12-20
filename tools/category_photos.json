@@ -1,0 +1,136 @@
+{
+  "new-releases": {
+    "source_family": "pexels",
+    "title": "Elegant Woman Posing on Red Carpet Event",
+    "url": "https://images.pexels.com/photos/38507931/pexels-photo-38507931.jpeg",
+    "landing_url": "https://www.pexels.com/photo/elegant-woman-posing-on-red-carpet-event-38507931",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Kacey Inkwell",
+    "provider": "pexels"
+  },
+  "trending-now": {
+    "source_family": "pexels",
+    "title": "A neon sign for a movie theater at night (Brooklyn Bowl, Las Vegas)",
+    "url": "https://images.pexels.com/photos/27875627/pexels-photo-27875627.jpeg",
+    "landing_url": "https://www.pexels.com/photo/a-neon-sign-for-a-movie-theater-at-night-27875627",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Salomé Salazar Ravagli",
+    "provider": "pexels"
+  },
+  "popular-movies": {
+    "source_family": "openverse",
+    "title": "Movies Ten",
+    "url": "https://live.staticflickr.com/65535/49244669042_9e9fcaaf3d_b.jpg",
+    "landing_url": "https://www.flickr.com/photos/140641142@N05/49244669042",
+    "license": "cc0",
+    "license_version": "1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "author": "dankeck",
+    "provider": "flickr"
+  },
+  "binge-worthy-shows": {
+    "source_family": "pexels",
+    "title": "Television Turned on in a Living Room",
+    "url": "https://images.pexels.com/photos/15168672/pexels-photo-15168672.jpeg",
+    "landing_url": "https://www.pexels.com/photo/television-turned-on-in-a-living-room-15168672",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Vlad Osoianu",
+    "provider": "pexels",
+    "crop": [0.6, 0.5]
+  },
+  "action-adventure": {
+    "source_family": "openverse",
+    "title": "Jumping Off Mt. Evans",
+    "url": "https://live.staticflickr.com/3153/3897879326_d3dc5d3d53_b.jpg",
+    "landing_url": "https://www.flickr.com/photos/13194817@N00/3897879326",
+    "license": "by",
+    "license_version": "2.0",
+    "license_url": "https://creativecommons.org/licenses/by/2.0/",
+    "author": "krossbow",
+    "provider": "flickr"
+  },
+  "comedies": {
+    "source_family": "commons",
+    "title": "File:Comedy Club Helga Schneider.jpg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/3/36/Comedy_Club_Helga_Schneider.jpg",
+    "landing_url": "https://commons.wikimedia.org/wiki/File:Comedy_Club_Helga_Schneider.jpg",
+    "license": "CC BY-SA 2.0",
+    "license_version": "2.0",
+    "license_url": "https://creativecommons.org/licenses/by-sa/2.0/",
+    "author": "DAS ZELT",
+    "provider": "commons"
+  },
+  "dramas": {
+    "source_family": "commons",
+    "title": "File:Curtain-939464.jpg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/0e/Curtain-939464.jpg",
+    "landing_url": "https://commons.wikimedia.org/wiki/File:Curtain-939464.jpg",
+    "license": "CC0",
+    "license_version": "1.0",
+    "license_url": "https://creativecommons.org/publicdomain/zero/1.0/",
+    "author": "tommybuddy",
+    "provider": "commons"
+  },
+  "scifi-fantasy": {
+    "source_family": "commons",
+    "title": "File:Crab Nebula.jpg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/0/00/Crab_Nebula.jpg",
+    "landing_url": "https://commons.wikimedia.org/wiki/File:Crab_Nebula.jpg",
+    "license": "Public domain",
+    "license_version": "",
+    "license_url": "",
+    "author": "NASA, ESA, J. Hester and A. Loll (Arizona State University)",
+    "provider": "commons"
+  },
+  "horror": {
+    "source_family": "commons",
+    "title": "File:Mendocino foggy graveyard 2004 (10303427744).jpg",
+    "url": "https://upload.wikimedia.org/wikipedia/commons/d/dd/Mendocino_foggy_graveyard_2004_%2810303427744%29.jpg",
+    "landing_url": "https://commons.wikimedia.org/wiki/File:Mendocino_foggy_graveyard_2004_(10303427744).jpg",
+    "license": "CC BY 2.0",
+    "license_version": "2.0",
+    "license_url": "https://creativecommons.org/licenses/by/2.0/",
+    "author": "Robert Ashworth from Bellingham, WA., USA",
+    "provider": "commons",
+    "crop": [0.4, 0.5]
+  },
+  "romance": {
+    "source_family": "pexels",
+    "title": "Close-up of a Bouquet from Red Roses",
+    "url": "https://images.pexels.com/photos/15717284/pexels-photo-15717284.jpeg",
+    "landing_url": "https://www.pexels.com/photo/close-up-of-a-bouquet-from-red-roses-15717284",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Fer Valladarez",
+    "provider": "pexels"
+  },
+  "documentaries": {
+    "source_family": "pexels",
+    "title": "Majestic Foggy Mountain Landscape View",
+    "url": "https://images.pexels.com/photos/31292191/pexels-photo-31292191.jpeg",
+    "landing_url": "https://www.pexels.com/photo/majestic-foggy-mountain-landscape-view-31292191",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Ahmet Çiftçi",
+    "provider": "pexels"
+  },
+  "family-kids": {
+    "source_family": "pexels",
+    "title": "Joyful Child Playing Outdoors in Summer",
+    "url": "https://images.pexels.com/photos/35488720/pexels-photo-35488720.jpeg",
+    "landing_url": "https://www.pexels.com/photo/joyful-child-playing-outdoors-in-summer-35488720",
+    "license": "Pexels License",
+    "license_version": "",
+    "license_url": "https://www.pexels.com/license/",
+    "author": "Thái Trường Giang",
+    "provider": "pexels"
+  }
+}

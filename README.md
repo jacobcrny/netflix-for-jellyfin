@@ -79,16 +79,23 @@ A Managed Collection whose Category was removed from configuration, or whose See
 ## Category images
 
 Each collection is given a poster tile. The twelve catalog categories ship
-real photos (free-to-use, fetched from Wikimedia Commons) embedded in the
-plugin. Unknown or custom category names fall back to a generated tile that
-shows the category name.
+curated photographs embedded in the plugin; every pick is recorded with its
+source URL, license, and author in `tools/category_photos.json`
+(Openverse/Flickr CC and Wikimedia Commons, plus Pexels for a few categories;
+CC0 / public-domain preferred, permissive licenses accepted). Unknown or
+custom category names fall back to a generated `default` tile that shows the
+category name.
 
 To refresh the images:
 
-- `tools/fetch_category_images.py` — downloads the real photos into
-  `Jellyfin.Plugin.NetflixCategories/assets/`.
+- `tools/curate_category_images.py` — the curation tool. `search` gathers
+  candidate photos from freely-usable sources (Openverse API first, then
+  Wikimedia Commons) for visual review; `fetch` downloads the recorded picks,
+  applies EXIF orientation before cropping, and writes 500x935 JPEGs into
+  `Jellyfin.Plugin.NetflixCategories/assets/`. Picks and provenance live in
+  `tools/category_photos.json`.
 - `tools/make_category_images.py` — generates any missing tiles (the `default`
-  fallback), without clobbering the fetched photos.
+  fallback), without clobbering the curated photos.
 
 ## Install through Jellyfin's plugin manager
 
