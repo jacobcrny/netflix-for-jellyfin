@@ -18,20 +18,20 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
-    private readonly IItemRepository _itemRepository;
+    private readonly IItemPersistenceService _itemPersistenceService;
     private readonly IApplicationPaths _applicationPaths;
     private readonly ICollectionManager _collectionManager;
     private readonly ILibraryManager _libraryManager;
     private readonly ILogger<BuildCategoriesTask> _logger;
 
     public BuildCategoriesTask(
-        IItemRepository itemRepository,
+        IItemPersistenceService itemPersistenceService,
         IApplicationPaths applicationPaths,
         ICollectionManager collectionManager,
         ILibraryManager libraryManager,
         ILogger<BuildCategoriesTask> logger)
     {
-        _itemRepository = itemRepository;
+        _itemPersistenceService = itemPersistenceService;
         _applicationPaths = applicationPaths;
         _collectionManager = collectionManager;
         _libraryManager = libraryManager;
@@ -103,7 +103,7 @@ public class BuildCategoriesTask : IScheduledTask
                 await SynchronizeCollectionAsync(collection, matches, configuration.RemoveItemsThatNoLongerMatch).ConfigureAwait(false);
             }
 
-            EnsureCollectionImage(collection, category);
+            await EnsureCollectionImageAsync(collection, category, cancellationToken).ConfigureAwait(false);
 
             progress.Report(((index + 1) / (double)categories.Length) * 100D);
         }
@@ -147,7 +147,7 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Synchronized collection {CollectionName}: {AddedCount} added", collection.Name, idsToAdd.Count);
     }
 
-    private void EnsureCollectionImage(BoxSet collection, CategoryDefinition category)
+    private async Task EnsureCollectionImageAsync(BoxSet collection, CategoryDefinition category, CancellationToken cancellationToken)
     {
         var key = CategoryImages.GetKeyForCategory(category.Name);
         var directory = Path.Combine(_applicationPaths.DataPath, "netflix-categories");
@@ -188,7 +188,7 @@ public class BuildCategoriesTask : IScheduledTask
             DateModified = DateTime.UtcNow
         }, 0);
 
-        _itemRepository.SaveImages(collection);
+        await _itemPersistenceService.SaveImagesAsync(collection, cancellationToken).ConfigureAwait(false);
     }
 
     private static IEnumerable<BaseItem> SelectMatches(IEnumerable<BaseItem> items, CategoryDefinition category)
