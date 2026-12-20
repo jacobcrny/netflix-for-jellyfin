@@ -1,6 +1,6 @@
 # Netflix Categories for Jellyfin
 
-A Jellyfin 10.11.11 plugin that creates Netflix-like category Collections for movies and shows.
+A Jellyfin 12.4 plugin that creates Netflix-like category Collections for movies and shows.
 
 ## What it does
 
@@ -44,7 +44,7 @@ Then install **Netflix Categories** from **Dashboard > Plugins > Catalog** and r
 
 ## Manual build
 
-Requires .NET 9 SDK.
+Requires .NET 10 SDK.
 
 ```bash
 dotnet publish Jellyfin.Plugin.NetflixCategories/Jellyfin.Plugin.NetflixCategories.csproj -c Release -o artifacts/publish
@@ -54,9 +54,13 @@ Copy `artifacts/publish/Jellyfin.Plugin.NetflixCategories.dll` to Jellyfin's plu
 
 ## Compatibility
 
+Requires **Jellyfin 12.x** (built and tested against Jellyfin 12.4).
+
+**Users on Jellyfin 10.11 must stay on the [1.2.1 release](https://github.com/jacobcrny/netflix-for-jellyfin/releases/tag/v1.2.1)** — 2.0.0 drops 10.11 support entirely and will not load on it.
+
 Built against:
 
-- Jellyfin.Controller 10.11.11
-- Jellyfin.Model 10.11.11
-- .NET 9
-- target ABI `10.11.11.0`
+- Jellyfin.Controller 12.4.0
+- Jellyfin.Model 12.4.0
+- .NET 10
+- target ABI `12.4.0.0`

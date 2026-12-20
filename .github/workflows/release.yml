@@ -17,7 +17,7 @@ jobs:
           fetch-depth: 0
       - uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: '9.0.x'
+          dotnet-version: '10.0.x'
       - name: Build plugin
         run: dotnet publish Jellyfin.Plugin.NetflixCategories/Jellyfin.Plugin.NetflixCategories.csproj --configuration Release --output artifacts/publish
       - name: Package plugin
@@ -57,7 +57,7 @@ jobs:
               "versions": [{
                   "version": version + ".0" if version.count('.') == 2 else version,
                   "changelog": "Release " + version,
-                  "targetAbi": "10.11.11.0",
+                  "targetAbi": "12.4.0.0",
                   "sourceUrl": f"https://github.com/{repo}/releases/download/v{version}/{zip_name}",
                   "checksum": checksum,
                   "timestamp": timestamp
