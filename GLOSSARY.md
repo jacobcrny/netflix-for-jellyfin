@@ -45,5 +45,5 @@ A **Managed Collection** named for its **Seed** ("Because You Watched …") whos
 _Avoid_: row, "for you" row
 
 **Disabled Category**:
-A **Category** switched off in configuration. Its **Managed Collection** stays frozen — neither synced nor cleaned up — until the category is re-enabled or removed.
+A **Category** switched off in configuration. Its **Managed Collection** stays frozen — neither synced nor cleaned up — until the category is re-enabled or removed; a Disabled Category without a **Managed Collection** is not given one until it is re-enabled.
 _Avoid_: archived, paused category

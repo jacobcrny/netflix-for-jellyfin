@@ -14,16 +14,19 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// The registry is the only ownership mechanism. Unregistered collections are
 /// hand-made: they are never adopted, renamed, or touched — except during the
 /// first-run migration window (an empty registry, which is also what a missing or
-/// corrupt state file loads as), where the legacy migration rule applies: a
-/// collection named exactly "{Category}" is adopted; else one named
-/// "Netflix - {Category}" is renamed to drop the prefix, then adopted; else a
-/// fresh collection is created. The migration rules are idempotent, so a lost
+/// corrupt state file loads as), where the legacy migration rule applies for an
+/// enabled Category: a collection named exactly "{Category}" is adopted; else one
+/// named "Netflix - {Category}" is renamed to drop the prefix, then adopted; else
+/// a fresh collection is created. The migration rules are idempotent, so a lost
 /// registry re-migrates safely.
 /// </para>
 /// <para>
-/// Frozen semantics are honored: a Disabled Category's collection is Keep — never
-/// a cleanup candidate. Only removed Categories and (when Recommendation
-/// Collections are enabled) Seeds aged out of the current plan produce Delete.
+/// Frozen semantics are honored: a Disabled Category is skipped unless its
+/// registered collection exists, in which case it is Keep (frozen) — never a
+/// cleanup candidate. A Disabled Category without a collection gets no plan at
+/// all: no migration adopt, no fresh Create — until it is re-enabled. Only
+/// removed Categories and (when Recommendation Collections are enabled) Seeds
+/// aged out of the current plan produce Delete.
 /// Delete is planning only: whether the adapter executes the deletion is decided
 /// by the global orphan-cleanup toggle (ticket #11), not by the planner.
 /// </para>
@@ -83,6 +86,15 @@ public static class ManagedCollectionPlanner
                 continue;
             }
 
+            if (!category.Enabled)
+            {
+                // Disabled Category without a collection: no plan at all. Skipped
+                // before the migration rules and the fresh-Create path, so it never
+                // adopts, never rename-adopts, and never gets created — it only
+                // enters the build lifecycle once re-enabled.
+                continue;
+            }
+
             if (isFirstRun)
             {
                 // First-run migration: adopt an exact-name collection, else rename-
@@ -110,7 +122,8 @@ public static class ManagedCollectionPlanner
                 }
             }
 
-            // No collection to adopt (or the registered one is gone): create fresh.
+            // Enabled Category with no collection to adopt (or a stale registration
+            // whose collection is gone): create fresh.
             plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source));
         }
 

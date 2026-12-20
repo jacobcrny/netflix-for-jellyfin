@@ -120,6 +120,59 @@ public class ManagedCollectionPlannerTests
         Assert.Empty(plan);
     }
 
+    // ---- Disabled Category with no collection ----
+
+    [Fact]
+    public void Plan_PlansNothingForADisabledCategoryThatHasNoCollection()
+    {
+        // A Disabled Category is frozen and effectively invisible: with no
+        // registered and no existing collection it gets no plan at all — no
+        // fresh Create. It only enters the build lifecycle once re-enabled.
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false)], []);
+
+        Assert.Empty(plan);
+    }
+
+    [Fact]
+    public void Plan_DoesNotAdoptAnExactNameCollectionForADisabledCategoryOnTheFirstRun()
+    {
+        // First-run migration window (empty registry): a Disabled Category is
+        // skipped before the migration rules — the hand-made exact-name
+        // collection stays unclaimed, and no Create plan is issued either.
+        var exact = Collection("Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false)], [exact]);
+
+        Assert.DoesNotContain(plan, item => item.CollectionId == exact.Id);
+        Assert.DoesNotContain(plan, item => item.Source.Name == "Horror");
+    }
+
+    [Fact]
+    public void Plan_DoesNotRenameAdoptALegacyPrefixedCollectionForADisabledCategoryOnTheFirstRun()
+    {
+        // First-run migration window (empty registry): a Disabled Category does
+        // not rename-adopt the "Netflix - {name}" legacy collection either —
+        // it stays unclaimed until the Category is re-enabled.
+        var legacy = Collection("Netflix - Horror");
+
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false)], [legacy]);
+
+        Assert.DoesNotContain(plan, item => item.CollectionId == legacy.Id);
+        Assert.DoesNotContain(plan, item => item.Source.Name == "Horror");
+    }
+
+    [Fact]
+    public void Plan_StillCreatesForEnabledCategoriesWhenADisabledOneIsSkipped()
+    {
+        // Skipping a collection-less Disabled Category does not disturb the rest
+        // of the run: enabled Categories are still planned, in configuration order.
+        var plan = Plan(ProvenanceRegistry.Empty, [Category("Horror", enabled: false), Category("Dramas")], []);
+
+        var dramas = Assert.Single(plan);
+        Assert.Equal("Dramas", dramas.Source.Name);
+        Assert.Equal(ManagedCollectionOutcome.Create, dramas.Outcome);
+    }
+
     // ---- Delete ----
 
     [Fact]
