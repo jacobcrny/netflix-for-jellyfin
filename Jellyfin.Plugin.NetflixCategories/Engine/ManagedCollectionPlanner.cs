@@ -36,9 +36,12 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// </para>
 /// <para>
 /// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
-/// renamed — only kept, created, or deleted. When the feature is disabled, Seed
-/// sources are out of scope entirely: registered Recommendation Collections are
-/// left untouched (no Keep, Delete, or Create plans for them).
+/// renamed — only kept, created, or deleted. A Seed whose plan has zero matching
+/// candidates yields no Create plan (empty-Seed suppression, issue #16 / ADR 0001):
+/// absence from the registry is the suppressed state, and the ordinary Create path
+/// runs on a later run once a matching candidate appears. When the feature is
+/// disabled, Seed sources are out of scope entirely: registered Recommendation
+/// Collections are left untouched (no Keep, Delete, or Create plans for them).
 /// </para>
 /// </remarks>
 public static class ManagedCollectionPlanner
@@ -55,7 +58,7 @@ public static class ManagedCollectionPlanner
     /// <param name="registry">The provenance registry; an empty registry opens the first-run migration window.</param>
     /// <param name="categories">Snapshots of the configured Categories, in configuration order.</param>
     /// <param name="existingCollections">Snapshots of the collections that currently exist in the library.</param>
-    /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state).</param>
+    /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state). A Seed plan with zero members yields no plan unless its collection is already registered — empty-Seed suppression (issue #16, ADR 0001).</param>
     /// <param name="recommendationsEnabled">Whether Recommendation Collections are enabled; when false, Seed sources are out of scope.</param>
     /// <param name="libraryItemIds">The ids of the items in the current library snapshot. Lets phase 3a split the fate of an unclaimed Seed: an id still in the library has simply aged out of the plan (Delete); an id absent from the library means the Seed item was deleted, so its collection is kept frozen.</param>
     /// <returns>One plan per managed collection: Categories in configuration order, then Seed plans, then orphaned-collection deletions.</returns>
@@ -143,8 +146,24 @@ public static class ManagedCollectionPlanner
                 var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
                 if (registered is not null)
                 {
+                    // Suppression is a creation-time decision only: a registered
+                    // Recommendation Collection that later empties out keeps its
+                    // Keep-path behavior — it stays registered and refills when
+                    // candidates appear (issue #16, ADR 0001).
                     claimed.Add(registered.Id);
                     plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source));
+                    continue;
+                }
+
+                if (seedPlan.MemberIds.Count == 0)
+                {
+                    // Empty-Seed suppression (issue #16, ADR 0001): a Seed with no
+                    // matching unwatched candidates yields no Create plan. An empty
+                    // BoxSet would register an entry Jellyfin hides from every
+                    // hierarchy view and run the external poster chain for a
+                    // collection nobody can see. Absence from the registry IS the
+                    // suppressed state: the next run re-plans the Seed the moment a
+                    // matching candidate appears, through the ordinary Create path.
                     continue;
                 }
 

@@ -24,10 +24,19 @@ public class ManagedCollectionPlannerTests
     private static ProvenanceRegistry Registry(params (Guid CollectionId, CollectionSource Source)[] entries) =>
         new(entries.ToDictionary(entry => entry.CollectionId, entry => entry.Source));
 
-    private static RecommendationCollectionPlan SeedPlan(string seedTitle, Guid? seedId = null, ProviderId? providerId = null)
+    /// <summary>
+    /// A Seed plan carrying one ranked member by default: a Seed whose plan has
+    /// zero members is the empty-Seed suppression case, so tests that exercise
+    /// the ordinary Seed paths pass <c>memberIds: []</c> explicitly.
+    /// </summary>
+    private static RecommendationCollectionPlan SeedPlan(
+        string seedTitle,
+        Guid? seedId = null,
+        ProviderId? providerId = null,
+        Guid[]? memberIds = null)
     {
         var id = seedId ?? Guid.NewGuid();
-        return new RecommendationCollectionPlan(id, seedTitle, $"Because You Watched {seedTitle}", [], providerId);
+        return new RecommendationCollectionPlan(id, seedTitle, $"Because You Watched {seedTitle}", memberIds ?? [Guid.NewGuid()], providerId);
     }
 
     private static IReadOnlyList<ManagedCollectionPlan> Plan(
@@ -454,6 +463,56 @@ public class ManagedCollectionPlannerTests
         var create = Assert.Single(plan, item => item.Outcome == ManagedCollectionOutcome.Create);
         Assert.Null(create.CollectionId);
         Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+    }
+
+    // ---- Empty-Seed suppression (issue #16, ADR 0001) ----
+
+    [Fact]
+    public void Plan_SuppressesASeedWithNoMatchingCandidates()
+    {
+        // A Seed whose plan has zero matching unwatched candidates yields no
+        // plan at all: absence from the registry IS the suppressed state, and
+        // the ordinary Create path runs on a later run once a candidate appears.
+        var seedPlan = SeedPlan("Severance", memberIds: []);
+
+        var plan = Plan(ProvenanceRegistry.Empty, [], [], [seedPlan]);
+
+        Assert.Empty(plan);
+    }
+
+    [Fact]
+    public void Plan_StillKeepsARegisteredSeedWithNoMatchingCandidates()
+    {
+        // Suppression is a creation-time decision only: a registered
+        // Recommendation Collection that later empties out keeps its Keep-path
+        // behavior — it stays registered and refills when candidates appear.
+        var seedId = Guid.NewGuid();
+        var collection = Collection("Because You Watched Severance");
+        var registry = Registry((collection.Id, SeedSource("Severance", seedId)));
+        var seedPlan = SeedPlan("Severance", seedId, memberIds: []);
+
+        var plan = Plan(registry, [], [collection], [seedPlan]).Single();
+
+        Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
+        Assert.Equal(collection.Id, plan.CollectionId);
+    }
+
+    [Fact]
+    public void Plan_CreatesTheCollectionOnALaterRunOnceCandidatesAppear()
+    {
+        // The re-entry path: while the Seed has no candidates no plan is
+        // emitted and nothing is registered; the moment a matching candidate
+        // appears, the next run's plan is an ordinary fresh Create.
+        var seedId = Guid.NewGuid();
+        var registry = ProvenanceRegistry.Empty;
+
+        var suppressed = Plan(registry, [], [], [SeedPlan("Severance", seedId, memberIds: [])]);
+        Assert.Empty(suppressed);
+
+        var created = Plan(registry, [], [], [SeedPlan("Severance", seedId, memberIds: [Guid.NewGuid()])]).Single();
+        Assert.Equal(ManagedCollectionOutcome.Create, created.Outcome);
+        Assert.Null(created.CollectionId);
+        Assert.Equal("Because You Watched Severance", created.CollectionName);
     }
 
     // ---- Hand-made collection safety ----
