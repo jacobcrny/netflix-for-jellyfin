@@ -257,4 +257,43 @@ public class WatchedPolicyTests
         Assert.Contains(playedThroughCount.Id, state.UserWatchedIds);
         Assert.DoesNotContain(notStarted.Id, state.UserWatchedIds);
     }
+
+    [Fact]
+    public void ComputePerUser_RollsUpEpisodePlaybackPerUser()
+    {
+        // The episode-to-series rollup applies per user: a played episode
+        // makes the series User-Watched for that user alone, with that
+        // user's own last-played maximum across the episodes played.
+        var series = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Series);
+        var movie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var firstEpisodeId = Guid.NewGuid();
+        var secondEpisodeId = Guid.NewGuid();
+        var aliceId = Guid.NewGuid();
+        var bobId = Guid.NewGuid();
+        var later = new DateTime(2026, 7, 10, 19, 45, 0, DateTimeKind.Utc);
+        var earlier = new DateTime(2026, 7, 3, 21, 0, 0, DateTimeKind.Utc);
+
+        var states = WatchedPolicy.ComputePerUser(
+            [series, movie],
+            [new EpisodeRollup(firstEpisodeId, series.Id), new EpisodeRollup(secondEpisodeId, series.Id)],
+            new Dictionary<Guid, IEnumerable<PlaybackRecord>>
+            {
+                [aliceId] =
+                [
+                    new PlaybackRecord(firstEpisodeId, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: earlier),
+                    new PlaybackRecord(secondEpisodeId, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: later),
+                ],
+                [bobId] = [new PlaybackRecord(movie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: null)],
+            });
+
+        var alice = Assert.Single(states, state => state.UserId == aliceId);
+        Assert.Contains(series.Id, alice.UserWatchedIds);
+        Assert.DoesNotContain(firstEpisodeId, alice.UserWatchedIds);
+        Assert.DoesNotContain(secondEpisodeId, alice.UserWatchedIds);
+        Assert.Equal(later, alice.LastPlayedById[series.Id]);
+
+        var bob = Assert.Single(states, state => state.UserId == bobId);
+        Assert.Contains(movie.Id, bob.UserWatchedIds);
+        Assert.DoesNotContain(series.Id, bob.UserWatchedIds);
+    }
 }
