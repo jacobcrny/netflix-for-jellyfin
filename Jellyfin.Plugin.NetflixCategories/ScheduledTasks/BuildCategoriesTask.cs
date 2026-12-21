@@ -807,10 +807,16 @@ public class BuildCategoriesTask : IScheduledTask
                 // null Name when a metadata request omits it — is excluded
                 // from the shared snapshot list before any snapshot is
                 // constructed, so it can never become a Match or a
-                // Qualifying Result. Playback facts were fetched upstream
-                // and stay unaffected. Skips are aggregated into one Debug
-                // line per run below, never logged per item.
-                if (string.IsNullOrWhiteSpace(item.Name))
+                // Qualifying Result. The shared ItemNameFilter predicate
+                // catches all three Nameless Item flavours — null,
+                // whitespace-only, and names that empty after trailing
+                // provider-ID suffix stripping; the planner's post-clean
+                // filter remains as defence in depth. Predicate only:
+                // healthy items that merely carry a suffix pass through
+                // with their Name unchanged. Playback facts were fetched
+                // upstream and stay unaffected. Skips are aggregated into
+                // one Debug line below, never logged per item.
+                if (ItemNameFilter.IsNameless(item.Name))
                 {
                     namelessSkipped++;
                     continue;
@@ -833,7 +839,13 @@ public class BuildCategoriesTask : IScheduledTask
             }
         }
 
-        logger.LogDebug("Skipped {Count} Nameless Items at snapshot ingestion (null or whitespace-only name)", namelessSkipped);
+        if (namelessSkipped > 0)
+        {
+            logger.LogDebug(
+                "Skipped {Count} Nameless Item(s) with no usable name at snapshot ingestion (null, whitespace-only, or suffix-only name): a Nameless Item can never be a Match, a Seed, or a member of a curated artifact.",
+                namelessSkipped);
+        }
+
         return snapshots;
     }
 
