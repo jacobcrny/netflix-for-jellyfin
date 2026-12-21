@@ -116,7 +116,7 @@ public class BuildCategoriesTask : IScheduledTask
             playback.EpisodeRollups,
             playback.RecordsByUser.Values.SelectMany(records => records));
         var personNamesByItem = ComputePersonNames(libraryItems);
-        var snapshots = ToSnapshots(libraryItems, watchState, personNamesByItem);
+        var snapshots = ToSnapshots(libraryItems, watchState, personNamesByItem, _logger);
 
         var existingBoxesets = _libraryManager.GetItemList(new InternalItemsQuery
         {
@@ -786,9 +786,11 @@ public class BuildCategoriesTask : IScheduledTask
     private static List<ItemSnapshot> ToSnapshots(
         IEnumerable<BaseItem> items,
         WatchedState watchState,
-        IReadOnlyDictionary<Guid, IReadOnlyList<string>> personNamesByItem)
+        IReadOnlyDictionary<Guid, IReadOnlyList<string>> personNamesByItem,
+        ILogger logger)
     {
         var snapshots = new List<ItemSnapshot>();
+        var namelessSkipped = 0;
         foreach (var item in items)
         {
             var kind = item.GetBaseItemKind() switch
@@ -800,6 +802,20 @@ public class BuildCategoriesTask : IScheduledTask
 
             if (kind is not null)
             {
+                // Nameless Item guard (issue #42): an item whose name went
+                // missing or corrupted — Jellyfin's item-update endpoint can
+                // null Name when a metadata request omits it — is excluded
+                // from the shared snapshot list before any snapshot is
+                // constructed, so it can never become a Match or a
+                // Qualifying Result. Playback facts were fetched upstream
+                // and stay unaffected. Skips are aggregated into one Debug
+                // line per run below, never logged per item.
+                if (string.IsNullOrWhiteSpace(item.Name))
+                {
+                    namelessSkipped++;
+                    continue;
+                }
+
                 watchState.LastPlayedById.TryGetValue(item.Id, out var lastPlayed);
                 personNamesByItem.TryGetValue(item.Id, out var persons);
                 snapshots.Add(new ItemSnapshot(
@@ -817,6 +833,7 @@ public class BuildCategoriesTask : IScheduledTask
             }
         }
 
+        logger.LogDebug("Skipped {Count} Nameless Items at snapshot ingestion (null or whitespace-only name)", namelessSkipped);
         return snapshots;
     }
 
