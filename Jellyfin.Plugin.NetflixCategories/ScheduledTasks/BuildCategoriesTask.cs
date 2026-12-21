@@ -118,7 +118,8 @@ public class BuildCategoriesTask : IScheduledTask
                 snapshots,
                 new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
                 configuration.MaxItemsPerCategory,
-                now)
+                now,
+                _logger)
             : [];
         _logger.LogInformation("Planning {Count} Recommendation Collections", seedPlans.Count);
 
