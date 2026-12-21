@@ -57,6 +57,17 @@ public static class RecommendationPlanner
     private const float MinimumCommunityRating = 7.0f;
 
     /// <summary>
+    /// One candidate scored against a Seed: the item and its similarity score,
+    /// above zero by construction. A Seed's Qualifying Results are scored once
+    /// — <see cref="QualifyingResults"/> produces the list — and the scored
+    /// list serves both consumers: Seed ranking counts it, member ordering
+    /// orders it.
+    /// </summary>
+    /// <param name="Item">The scored candidate item.</param>
+    /// <param name="Score">The candidate's similarity score against the Seed.</param>
+    private readonly record struct ScoredCandidate(ItemSnapshot Item, int Score);
+
+    /// <summary>
     /// Plans the Recommendation Collections for a run.
     /// </summary>
     /// <param name="items">The candidate item snapshots (the whole library view the adapter gathered).</param>
@@ -80,11 +91,12 @@ public static class RecommendationPlanner
         }
 
         // Materialize once: every sweep below reads this list, never the lazy
-        // input. One sweep picks the Seeds; one sweep derives the member pool;
-        // each plan then ranks the pool against its Seed. Names are stripped of
-        // trailing provider-ID metadata suffixes ("{tvdb-…}", "{tmdb-…}",
-        // "{imdb-…}") in this input pass, so Seed dedup, collection names, and
-        // member tie-breaks all see one clean name per title.
+        // input. One sweep picks the Seeds and scores each candidate Seed's
+        // Qualifying Results against the unwatched pool; each plan then orders
+        // that scored list into members. Names are stripped of trailing
+        // provider-ID metadata suffixes ("{tvdb-…}", "{tmdb-…}", "{imdb-…}")
+        // in this input pass, so Seed dedup, collection names, and member
+        // tie-breaks all see one clean name per title.
         var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
 
         // Provider-id extraction reads the RAW names before the strip pass: the
@@ -109,39 +121,37 @@ public static class RecommendationPlanner
                 MinimumCommunityRating);
         }
 
-        var seeds = SelectSeeds(snapshot, settings, now, ratingBarWaived);
-        var seedIds = seeds.Select(seed => seed.Id).ToHashSet();
-
-        // Members exclude Watched items and every Seed — not just the collection's
-        // own Seed, so no Recommendation Collection ever recommends a title the
+        // Seed selection scores each candidate Seed's Qualifying Results
+        // against the unwatched pool once; the scored lists ride along, so
+        // member ordering never re-scores. The pool is unwatched-only and
+        // Seeds are Watched, so members exclude Watched items and every
+        // Seed — no Recommendation Collection ever recommends a title the
         // household already Watched or a title that grounds another one.
-        var candidates = snapshot
-            .Where(item => !item.Watched && !seedIds.Contains(item.Id))
-            .ToList();
+        var seeds = SelectSeeds(snapshot, settings, now, ratingBarWaived);
 
         var cap = MemberCap.Clamp(maxItemsPerCategory);
 
         return seeds
-            .Select(seed => PlanForSeed(seed, candidates, cap, providerIds.GetValueOrDefault(seed.Id), ratingBarWaived))
+            .Select(seed => PlanForSeed(seed.Seed, seed.QualifyingResults, cap, providerIds.GetValueOrDefault(seed.Seed.Id)))
             .ToList();
     }
 
     /// <summary>
     /// Builds one Recommendation Collection plan for a Seed: the collection name
     /// from the single formatter, the Seed's provider-id token, plus the Seed's
-    /// similarity-ranked, capped member ids.
+    /// similarity-ranked, capped member ids ordered from its scored Qualifying
+    /// Results.
     /// </summary>
     private static RecommendationCollectionPlan PlanForSeed(
         ItemSnapshot seed,
-        List<ItemSnapshot> candidates,
+        List<ScoredCandidate> qualifyingResults,
         int cap,
-        ProviderId? providerId,
-        bool ratingBarWaived) =>
+        ProviderId? providerId) =>
         new(
             seed.Id,
             seed.Name,
             CollectionSource.RecommendationCollectionName(seed.Name),
-            RankMembers(seed, candidates, cap, ratingBarWaived).Select(item => item.Id).ToList(),
+            RankMembers(qualifyingResults, cap).Select(item => item.Id).ToList(),
             providerId);
 
     /// <summary>
@@ -212,9 +222,12 @@ public static class RecommendationPlanner
     /// the collection name is derived from the Seed's name, so two Seeds sharing a
     /// name would otherwise plan the same collection twice. A Seed that grounds no
     /// Qualifying Result is dropped — a Recommendation Collection must be grounded
-    /// in its Seed, so an ungrounded Seed would plan an empty collection.
+    /// in its Seed, so an ungrounded Seed would plan an empty collection. Each
+    /// selected Seed travels with its scored Qualifying Results — scored once
+    /// here against the unwatched pool — so member ordering never re-scores
+    /// the pool.
     /// </summary>
-    private static List<ItemSnapshot> SelectSeeds(
+    private static List<(ItemSnapshot Seed, List<ScoredCandidate> QualifyingResults)> SelectSeeds(
         List<ItemSnapshot> items,
         RecommendationSettings settings,
         DateTime now,
@@ -223,8 +236,10 @@ public static class RecommendationPlanner
         var seedCount = Math.Clamp(settings.SeedCount, 1, ConfigurationDefaults.MaxSeedCount);
         var lookbackStart = now.AddDays(-Math.Max(settings.LookbackDays, 1));
 
-        // The count pool is every unwatched item: Seeds are Watched, so no Seed
-        // ever lands in it, and this is the same pool members are drawn from.
+        // The pool is every unwatched item: Seeds are Watched, so no Seed ever
+        // lands in it, and this is the same pool members are drawn from — each
+        // candidate Seed's Qualifying Results are scored against it once, and
+        // the scored list doubles as the member-ordering input.
         var candidatePool = items.Where(item => !item.Watched).ToList();
 
         return items
@@ -232,30 +247,33 @@ public static class RecommendationPlanner
                 && item.LastPlayed is { } lastPlayed
                 && lastPlayed >= lookbackStart
                 && !string.IsNullOrWhiteSpace(item.Name))
-            .Select(item => (Item: item, QualifyingResults: CountQualifyingResults(item, candidatePool, ratingBarWaived)))
-            .Where(scored => scored.QualifyingResults > 0)
-            .OrderByDescending(scored => scored.QualifyingResults)
-            .ThenByDescending(scored => scored.Item.LastPlayed)
-            .ThenBy(scored => scored.Item.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(scored => scored.Item.Id)
-            .DistinctBy(scored => scored.Item.Name, StringComparer.OrdinalIgnoreCase)
-            .Select(scored => scored.Item)
+            .Select(item => (Seed: item, QualifyingResults: QualifyingResults(item, candidatePool, ratingBarWaived)))
+            .Where(scored => scored.QualifyingResults.Count > 0)
+            .OrderByDescending(scored => scored.QualifyingResults.Count)
+            .ThenByDescending(scored => scored.Seed.LastPlayed)
+            .ThenBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(scored => scored.Seed.Id)
+            .DistinctBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
             .Take(seedCount)
             .ToList();
     }
 
     /// <summary>
-    /// Counts a Seed's Qualifying Results: unwatched candidates whose similarity
-    /// against the Seed scores above zero and that clear the rating bar
-    /// (waived library-wide when <paramref name="ratingBarWaived"/>).
+    /// Returns a Seed's Qualifying Results as scored candidates: the unwatched
+    /// candidates whose similarity against the Seed scores above zero and that
+    /// clear the rating bar (waived library-wide when <paramref name="ratingBarWaived"/>).
+    /// Scored once per Seed: Seed ranking counts the list, member ordering
+    /// orders it and takes the cap.
     /// </summary>
-    private static int CountQualifyingResults(ItemSnapshot seed, List<ItemSnapshot> candidates, bool ratingBarWaived)
+    private static List<ScoredCandidate> QualifyingResults(ItemSnapshot seed, List<ItemSnapshot> candidates, bool ratingBarWaived)
     {
         var seedGenres = new HashSet<string>(seed.Genres, StringComparer.OrdinalIgnoreCase);
         var seedPersons = new HashSet<string>(seed.Persons ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
 
-        return candidates.Count(candidate =>
-            Score(seedGenres, seedPersons, candidate) > 0 && MeetsTheRatingBar(candidate, ratingBarWaived));
+        return candidates
+            .Select(candidate => new ScoredCandidate(candidate, Score(seedGenres, seedPersons, candidate)))
+            .Where(scored => scored.Score > 0 && MeetsTheRatingBar(scored.Item, ratingBarWaived))
+            .ToList();
     }
 
     /// <summary>
@@ -267,27 +285,19 @@ public static class RecommendationPlanner
         ratingBarWaived || candidate.CommunityRating >= MinimumCommunityRating;
 
     /// <summary>
-    /// Scores and ranks the candidates against one Seed, capped at
-    /// <paramref name="cap"/>. Only candidates with a positive score that clear
-    /// the rating bar (waived library-wide when <paramref name="ratingBarWaived"/>)
-    /// make the Recommendation Collection.
+    /// Orders a Seed's scored Qualifying Results into the Recommendation
+    /// Collection's members, capped at <paramref name="cap"/>: score
+    /// descending, then name (case-insensitive), then id. The scoring and the
+    /// rating-bar filter happened once per Seed in <see cref="QualifyingResults"/>.
     /// </summary>
-    private static List<ItemSnapshot> RankMembers(ItemSnapshot seed, List<ItemSnapshot> candidates, int cap, bool ratingBarWaived)
-    {
-        var seedGenres = new HashSet<string>(seed.Genres, StringComparer.OrdinalIgnoreCase);
-        var seedPersons = new HashSet<string>(seed.Persons ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
-
-        return candidates
-            .Where(candidate => MeetsTheRatingBar(candidate, ratingBarWaived))
-            .Select(candidate => (Item: candidate, Score: Score(seedGenres, seedPersons, candidate)))
-            .Where(scored => scored.Score > 0)
+    private static List<ItemSnapshot> RankMembers(List<ScoredCandidate> qualifyingResults, int cap) =>
+        qualifyingResults
             .OrderByDescending(scored => scored.Score)
             .ThenBy(scored => scored.Item.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(scored => scored.Item.Id)
             .Select(scored => scored.Item)
             .Take(cap)
             .ToList();
-    }
 
     /// <summary>
     /// Weighted overlap score: 3 points per shared genre plus 2 points per shared
