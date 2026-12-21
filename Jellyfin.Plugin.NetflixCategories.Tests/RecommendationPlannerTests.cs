@@ -256,6 +256,55 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
+    public void Plan_ExcludesMembersRatedBelowTheBar()
+    {
+        // With the bar active (the library holds unwatched 8.0 items), a
+        // Qualifying Result needs similarity AND community rating ≥ 7.0:
+        // 8.0 and 7.0 make the collection, 6.9 and unrated do not.
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var eight = Item(name: "Eight", genres: ["Drama"], communityRating: 8.0f);
+        var seven = Item(name: "Seven", genres: ["Drama"], communityRating: 7.0f);
+        var sixPointNine = Item(name: "Six Point Nine", genres: ["Drama"], communityRating: 6.9f);
+        var unrated = Item(name: "Unrated", genres: ["Drama"]);
+
+        var plans = Plan([seed, eight, seven, sixPointNine, unrated]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([eight.Id, seven.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_WaivesTheRatingBarWhenNoUnwatchedItemIsHighlyRated()
+    {
+        // The library-wide valve: no unwatched item in the library reaches
+        // 7.0, so the rating requirement is waived for the run — similarity
+        // alone decides membership, 6.9 and unrated alike.
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var sixPointNine = Item(name: "Six Point Nine", genres: ["Drama"], communityRating: 6.9f);
+        var unrated = Item(name: "Unrated", genres: ["Drama"]);
+
+        var plans = Plan([seed, sixPointNine, unrated]);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([sixPointNine.Id, unrated.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_KeepsTheRatingBarWhenAnyUnwatchedItemIsHighlyRated()
+    {
+        // The valve is library-wide, not per-Seed: an unrelated unwatched 8.0
+        // keeps the bar active, so a Seed whose only match is rated below the
+        // bar grounds no Qualifying Result and is never planned.
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var sixPointNine = Item(name: "Six Point Nine", genres: ["Drama"], communityRating: 6.9f);
+        var unrelated = Item(name: "Unrelated", genres: ["Comedy"], communityRating: 8.0f);
+
+        var plans = Plan([seed, sixPointNine, unrelated]);
+
+        Assert.Empty(plans);
+    }
+
+    [Fact]
     public void Plan_BreaksMemberTiesByNameThenId()
     {
         var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
