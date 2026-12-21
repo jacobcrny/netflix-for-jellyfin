@@ -81,7 +81,7 @@ A Managed Collection whose Category was removed from configuration, or a registe
 | Remove items that no longer match | on | Sync removes Stale Items from Managed Collections. |
 | Delete Orphaned Collections | on | Delete Orphaned Collections during runs; when off they are logged but kept. |
 | Build "Because You Watched" Recommendation Collections | on | Global toggle for Recommendation Collections. |
-| Recommendation seeds | 5 | How many of the most recently Watched items seed a Recommendation Collection (1–50). |
+| Recommendation seeds | 5 | How many Watched items within the lookback window seed a Recommendation Collection — those with the most Qualifying Results (1–50). |
 | Recommendation lookback (days) | 30 | Only items Watched within this window can seed (1–365). |
 | TMDB API key | (empty) | Optional. Enables TMDB poster lookups for Recommendation Collections whose Seed poster cannot be resolved locally; when empty the plugin falls back to Fanart.tv and then the default tile. Never logged. |
 | Category toggles | on | Enable or disable individual Categories; a Disabled Category stays frozen. |
