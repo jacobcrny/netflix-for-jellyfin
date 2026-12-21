@@ -25,38 +25,31 @@ public class PluginConfiguration : BasePluginConfiguration
     public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();
 
     /// <summary>
-    /// Gets or sets a value indicating whether "Because You Watched" Recommendation Collections are built. Defaults to
+    /// Gets or sets a value indicating whether private per-user "Because You Watched" Recommendation Playlists are built. Defaults to
     /// <see langword="true"/>; configurations predating this field keep the feature on.
     /// </summary>
     public bool EnableRecommendationCollections { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets how many of the most recently Watched items seed Recommendation Collections. Defaults to
+    /// Gets or sets how many of each user's most recently User-Watched items seed that user's Recommendation Playlists. Defaults to
     /// <see cref="RecommendationSettings.DefaultSeedCount"/>; configurations predating this field keep the default.
     /// </summary>
     public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;
 
     /// <summary>
-    /// Gets or sets the size of the Seed lookback window, in days: only items Watched within the window can seed a
-    /// Recommendation Collection. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
+    /// Gets or sets the size of the Seed lookback window, in days: only items a user has User-Watched within the window can seed
+    /// that user's Recommendation Playlists. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
     /// predating this field keep the default.
     /// </summary>
     public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
 
     /// <summary>
     /// Gets or sets a value indicating whether Orphaned Collections — Managed Collections whose Category was removed
-    /// from configuration or whose Seed aged out of the lookback window — are deleted during runs. Defaults to
+    /// from configuration — are deleted during runs. Defaults to
     /// <see langword="true"/>; configurations predating this field keep cleanup on. When off, Orphaned Collections
     /// are still planned and logged, but nothing is deleted.
     /// </summary>
     public bool EnableOrphanCleanup { get; set; } = true;
-
-    /// <summary>
-    /// Gets or sets the optional TMDB API key used to fetch posters for Recommendation Collections whose Seed
-    /// poster cannot be resolved locally. Defaults to the empty string (source skipped); configurations predating
-    /// this field keep the source skipped. The key is never logged or committed.
-    /// </summary>
-    public string TmdbApiKey { get; set; } = string.Empty;
 
     /// <summary>
     /// Gets the shared upper bound the Max Items Per Category input reflects: the settings page

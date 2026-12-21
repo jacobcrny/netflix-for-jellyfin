@@ -38,9 +38,26 @@ public sealed record WatchedState(
     IReadOnlyDictionary<Guid, DateTime> LastPlayedById);
 
 /// <summary>
-/// The any-user Watched policy: turns per-user playback records into Watched
-/// state. Pure — no Jellyfin types. Under any-user semantics, one play by anyone
-/// in the household makes the item Watched for everyone.
+/// One user's User-Watched state: the ids of items that user has played, plus
+/// each item's last-played timestamp (maximum across that user's records and,
+/// for series, across episodes) when known. Distinct from any-user
+/// <see cref="WatchedState"/>: an item User-Watched by one user is not thereby
+/// User-Watched by another.
+/// </summary>
+/// <param name="UserId">Identifier of the user the state belongs to.</param>
+/// <param name="UserWatchedIds">Ids of the items the user has User-Watched.</param>
+/// <param name="LastPlayedById">Last-played timestamp per item, normalized to UTC; items played without a timestamp are absent.</param>
+public sealed record UserWatchedState(
+    Guid UserId,
+    IReadOnlyCollection<Guid> UserWatchedIds,
+    IReadOnlyDictionary<Guid, DateTime> LastPlayedById);
+
+/// <summary>
+/// The Watched policy: turns playback records into any-user Watched state and
+/// per-user User-Watched state. Pure — no Jellyfin types. Under any-user
+/// semantics, one play by anyone in the household makes the item Watched for
+/// everyone; under User-Watched semantics, only the user's own playback
+/// counts, under the same counts-as-played rule and episode-to-series rollup.
 /// </summary>
 public static class WatchedPolicy
 {
@@ -56,6 +73,53 @@ public static class WatchedPolicy
     /// <param name="playbackRecords">Per-user playback records, one per user per item.</param>
     /// <returns>The any-user Watched state.</returns>
     public static WatchedState Compute(
+        IReadOnlyCollection<WatchCandidate> candidates,
+        IReadOnlyCollection<EpisodeRollup> episodeRollups,
+        IEnumerable<PlaybackRecord> playbackRecords)
+    {
+        return ComputeWatchedState(candidates, episodeRollups, playbackRecords);
+    }
+
+    /// <summary>
+    /// Computes per-user User-Watched state: for each user, the ids of items
+    /// that user has played, plus each item's last-played timestamp — the
+    /// maximum across that user's records and, for series, across episodes —
+    /// normalized to UTC when known. Each user's set is derived from that
+    /// user's own playback records only, under the same counts-as-played rule
+    /// and episode-to-series rollup as the any-user computation; one user's
+    /// playback never changes another user's set. Users with no qualifying
+    /// playback records are absent from the result.
+    /// </summary>
+    /// <param name="candidates">The items a build run considers for User-Watched state.</param>
+    /// <param name="episodeRollups">Episode-to-series mappings for the rollup.</param>
+    /// <param name="recordsByUser">Playback records per user, one per user per item.</param>
+    /// <returns>One state per user with qualifying playback, in user-id order.</returns>
+    public static IReadOnlyCollection<UserWatchedState> ComputePerUser(
+        IReadOnlyCollection<WatchCandidate> candidates,
+        IReadOnlyCollection<EpisodeRollup> episodeRollups,
+        IReadOnlyDictionary<Guid, IEnumerable<PlaybackRecord>> recordsByUser)
+    {
+        var states = new List<UserWatchedState>();
+        foreach (var (userId, records) in recordsByUser.OrderBy(entry => entry.Key))
+        {
+            var state = ComputeWatchedState(candidates, episodeRollups, records);
+            if (state.WatchedIds.Count == 0)
+            {
+                continue;
+            }
+
+            states.Add(new UserWatchedState(userId, state.WatchedIds, state.LastPlayedById));
+        }
+
+        return states;
+    }
+
+    /// <summary>
+    /// Applies the counts-as-played rule and the episode-to-series rollup to
+    /// one batch of playback records, producing any-user Watched state. The
+    /// shared core of <see cref="Compute"/> and <see cref="ComputePerUser"/>.
+    /// </summary>
+    private static WatchedState ComputeWatchedState(
         IReadOnlyCollection<WatchCandidate> candidates,
         IReadOnlyCollection<EpisodeRollup> episodeRollups,
         IEnumerable<PlaybackRecord> playbackRecords)
@@ -94,8 +158,9 @@ public static class WatchedPolicy
 
     /// <summary>
     /// Whether a playback record counts as played. Partial/resumable playback
-    /// counts as played: once anyone in the household has started a title, it is
-    /// Watched for everyone.
+    /// counts as played. This one rule feeds both watch semantics — the any-user
+    /// Watched state and each user's User-Watched state — so a record that
+    /// counts here counts under either.
     /// </summary>
     private static bool CountsAsPlayback(PlaybackRecord record)
     {

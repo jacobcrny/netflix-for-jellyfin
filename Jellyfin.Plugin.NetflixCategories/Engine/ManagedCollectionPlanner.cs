@@ -2,12 +2,14 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
 /// Pure lifecycle planner over the <see cref="ProvenanceRegistry"/>: given the
-/// registry, the configured Categories, the existing collections, and the current
-/// Seed plans, it assigns every managed collection one of five outcomes —
+/// registry, the configured Categories, and the existing collections, it
+/// assigns every managed collection one of five outcomes —
 /// <see cref="ManagedCollectionOutcome.Keep"/>, <see cref="ManagedCollectionOutcome.Delete"/>,
 /// <see cref="ManagedCollectionOutcome.RenameAdopt"/>, <see cref="ManagedCollectionOutcome.Adopt"/>,
-/// or <see cref="ManagedCollectionOutcome.Create"/>. Its signatures contain no
-/// Jellyfin types.
+/// or <see cref="ManagedCollectionOutcome.Create"/>. It also plans the legacy
+/// migration (<see cref="PlanLegacyMigration"/>): the Seed-sourced household
+/// Recommendation Collections the registry still owns. Its signatures contain
+/// no Jellyfin types.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -25,13 +27,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// Disabled Category is skipped unless its registered collection exists, in which
 /// case it is Keep with <see cref="ManagedCollectionKeepIntent.Freeze"/> — never a
 /// cleanup candidate. A Disabled Category without a collection gets no plan at
-/// all: no migration adopt, no fresh Create — until it is re-enabled. A
-/// registered Recommendation Collection whose Seed item was deleted from the
-/// library (its SeedId is absent from the current library snapshot) is also
-/// Keep with Freeze intent — there is no Seed left to recompute members from. Only
-/// removed Categories and (when Recommendation Collections are enabled) Seeds
-/// aged out of the current plan — item still in the library, simply not
-/// selected — produce Delete.
+/// all: no migration adopt, no fresh Create — until it is re-enabled. Only removed
+/// Categories produce Delete.
 /// Delete is planning only: whether the adapter executes the deletion is decided
 /// by the global orphan-cleanup toggle (ticket #11), not by the planner.
 /// </para>
@@ -45,13 +42,13 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// at the seam, with an exception naming the Category.
 /// </para>
 /// <para>
-/// Recommendation Collections have no 1.2.1 legacy, so they are never adopted or
-/// renamed — only kept, created, or deleted. A Seed whose plan has zero matching
-/// candidates yields no Create plan (empty-Seed suppression, issue #16 / ADR 0001):
-/// absence from the registry is the suppressed state, and the ordinary Create path
-/// runs on a later run once a matching candidate appears. When the feature is
-/// disabled, Seed sources are out of scope entirely: registered Recommendation
-/// Collections are left untouched (no Keep, Delete, or Create plans for them).
+/// The planner is Categories-only (ticket #39): Recommendation Collections moved
+/// to per-user Recommendation Playlists, planned and reconciled by
+/// <see cref="RecommendationPlanner"/> and <see cref="PlaylistReconciliationPlanner"/>.
+/// Registered Seed-sourced collections — legacy household artifacts — get no
+/// lifecycle plan of any kind: no Keep, no Delete, no Create.
+/// <see cref="PlanLegacyMigration"/> plans their removal (ticket #40), and the
+/// adapter applies it.
 /// </para>
 /// </remarks>
 public static class ManagedCollectionPlanner
@@ -68,17 +65,11 @@ public static class ManagedCollectionPlanner
     /// <param name="registry">The provenance registry; an empty registry opens the first-run migration window.</param>
     /// <param name="categories">Snapshots of the configured Categories, in configuration order. An enabled Category must carry its <see cref="CategoryRule"/>: a plan that directs membership computation (a Category Create or a sync Keep) fails fast when the rule is missing. A disabled Category may carry none — it computes no membership.</param>
     /// <param name="existingCollections">Snapshots of the collections that currently exist in the library.</param>
-    /// <param name="seedPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/> (the Seed state). A Seed plan with zero members yields no plan unless its collection is already registered — empty-Seed suppression (issue #16, ADR 0001).</param>
-    /// <param name="recommendationsEnabled">Whether Recommendation Collections are enabled; when false, Seed sources are out of scope.</param>
-    /// <param name="libraryItemIds">The ids of the items in the current library snapshot. Lets phase 3a split the fate of an unclaimed Seed: an id still in the library has simply aged out of the plan (Delete); an id absent from the library means the Seed item was deleted, so its collection is kept frozen.</param>
-    /// <returns>One plan per managed collection: Categories in configuration order, then Seed plans, then orphaned-collection deletions.</returns>
+    /// <returns>One plan per managed collection: Categories in configuration order, then orphaned-collection deletions.</returns>
     public static IReadOnlyList<ManagedCollectionPlan> Plan(
         ProvenanceRegistry registry,
         IReadOnlyList<CategorySnapshot> categories,
-        IReadOnlyCollection<CollectionSnapshot> existingCollections,
-        IReadOnlyList<RecommendationCollectionPlan> seedPlans,
-        bool recommendationsEnabled,
-        IReadOnlyCollection<Guid> libraryItemIds)
+        IReadOnlyCollection<CollectionSnapshot> existingCollections)
     {
         var plans = new List<ManagedCollectionPlan>();
         var claimed = new HashSet<Guid>();
@@ -93,7 +84,7 @@ public static class ManagedCollectionPlanner
             }
 
             var name = category.Name.Trim();
-            var source = new CollectionSource(CollectionSourceKind.Category, name);
+            var source = new ProvenanceSource(ProvenanceSourceKind.Category, name);
 
             var registered = FindRegisteredCategory(registry, existingCollections, claimed, name);
             if (registered is not null)
@@ -156,91 +147,14 @@ public static class ManagedCollectionPlanner
             plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, source.CollectionName, source, null, RequireMembershipRule(category, name)));
         }
 
-        if (recommendationsEnabled)
-        {
-            // Phase 2: Recommendation Collections for the current Seeds. Never
-            // adopted or renamed — no 1.2.1 legacy exists for them.
-            foreach (var seedPlan in seedPlans)
-            {
-                var source = new CollectionSource(CollectionSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId, seedPlan.ProviderId);
-                var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
-                if (registered is not null)
-                {
-                    // Suppression is a creation-time decision only. Under the
-                    // quality-ranked Seed selection (issue #30) a Seed plan
-                    // always carries at least one member, so the empty-
-                    // registration scenario no longer reaches this branch from
-                    // the recommendation planner: a Seed that loses all its
-                    // Qualifying Results leaves the plan and its registered
-                    // collection is Deleted via phase 3a (self-heal — ADR
-                    // 0001's keep-when-empty non-goal is vacated; recorded in
-                    // spec #30). The Seed is in the current plan, so the Keep
-                    // means sync.
-                    claimed.Add(registered.Id);
-                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source, ManagedCollectionKeepIntent.Sync));
-                    continue;
-                }
-
-                if (seedPlan.MemberIds.Count == 0)
-                {
-                    // Empty-Seed suppression (issue #16, ADR 0001): a Seed with no
-                    // matching unwatched candidates yields no Create plan. An empty
-                    // BoxSet would register an entry Jellyfin hides from every
-                    // hierarchy view and run the external poster chain for a
-                    // collection nobody can see. Absence from the registry IS the
-                    // suppressed state: the next run re-plans the Seed the moment a
-                    // matching candidate appears, through the ordinary Create path.
-                    continue;
-                }
-
-                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Create, null, seedPlan.CollectionName, source));
-            }
-
-            // Phase 3a: registered Recommendation Collections whose Seed is no
-            // longer in the plan split on the library snapshot:
-            //   - the Seed item is still in the library but was not selected:
-            //     the Seed aged out of the lookback window, has no Qualifying
-            //     Results, or was pushed out of the top Seed count — an
-            //     Orphaned Collection, Delete;
-            //   - the Seed item is absent from the library: the item was deleted,
-            //     so the collection is KEPT, frozen — there is no Seed left to
-            //     recompute members from, mirroring the Disabled-Category freeze;
-            //   - both the Seed and its collection are gone: nothing to freeze, so
-            //     the Delete outcome surfaces to drop the stale registry entry.
-            var liveItemIds = new HashSet<Guid>(libraryItemIds);
-            var existingCollectionIds = existingCollections.Select(collection => collection.Id).ToHashSet();
-            foreach (var (collectionId, source) in registry.Entries)
-            {
-                if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Seed)
-                {
-                    continue;
-                }
-
-                var collectionExists = existingCollectionIds.Contains(collectionId);
-                if (collectionExists && source.SeedId is { } seedId && liveItemIds.Contains(seedId))
-                {
-                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Delete, collectionId, source.CollectionName, source));
-                    continue;
-                }
-
-                if (collectionExists)
-                {
-                    // Frozen, and the plan says so: the Seed item was deleted, so
-                    // there is no Seed left to recompute members from.
-                    plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, collectionId, source.CollectionName, source, ManagedCollectionKeepIntent.Freeze));
-                    continue;
-                }
-
-                plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Delete, collectionId, source.CollectionName, source));
-            }
-        }
-
-        // Phase 3b: registered Category Collections whose Category no longer exists
+        // Phase 2: registered Category Collections whose Category no longer exists
         // in configuration are Orphaned Collections. A Disabled Category still
-        // exists, so its collection is never a cleanup candidate.
+        // exists, so its collection is never a cleanup candidate. Registered
+        // Seed-sourced collections are never planned here:
+        // PlanLegacyMigration plans their removal instead.
         foreach (var (collectionId, source) in registry.Entries)
         {
-            if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Category)
+            if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Category)
             {
                 continue;
             }
@@ -252,6 +166,32 @@ public static class ManagedCollectionPlanner
         }
 
         return plans;
+    }
+
+    /// <summary>
+    /// Plans the legacy migration (ticket #40, ADR 0002): the Seed-sourced
+    /// household Recommendation Collections the run deletes. The registry is
+    /// the sole ownership proof — every <see cref="ProvenanceRegistry.Entries"/>
+    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source is a legacy
+    /// household Recommendation Collection (Recommendation Playlist entries
+    /// live in <see cref="ProvenanceRegistry.Playlists"/> and carry their
+    /// owner's id, so they are never migration targets), and unregistered
+    /// collections are hand-made: never targeted, whatever their name. An
+    /// empty registry — which is also what a missing or corrupt state file
+    /// loads as — plans zero deletions: a lost registry leaves old household
+    /// collections untouched forever. The migration runs every run, ungated
+    /// by version and by the orphan-cleanup toggle, and is idempotent: once
+    /// the deletions are applied, re-planning plans nothing.
+    /// </summary>
+    /// <param name="registry">The provenance registry; only its collection entries are migration targets.</param>
+    /// <returns>One deletion per registered Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
+    public static IReadOnlyList<LegacyCollectionDeletion> PlanLegacyMigration(ProvenanceRegistry registry)
+    {
+        return registry.Entries
+            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed)
+            .OrderBy(entry => entry.Key)
+            .Select(entry => new LegacyCollectionDeletion(entry.Key, entry.Value))
+            .ToList();
     }
 
     /// <summary>
@@ -283,27 +223,8 @@ public static class ManagedCollectionPlanner
     {
         return registry.Entries
             .Where(entry => !claimed.Contains(entry.Key)
-                && entry.Value.Kind == CollectionSourceKind.Category
+                && entry.Value.Kind == ProvenanceSourceKind.Category
                 && string.Equals(entry.Value.Name, categoryName, StringComparison.OrdinalIgnoreCase))
-            .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
-            .FirstOrDefault(collection => collection is not null);
-    }
-
-    /// <summary>
-    /// Finds the registered Recommendation Collection for a Seed, preferring an
-    /// entry whose collection still exists. Entries already claimed by another
-    /// plan are skipped.
-    /// </summary>
-    private static CollectionSnapshot? FindRegisteredSeed(
-        ProvenanceRegistry registry,
-        IReadOnlyCollection<CollectionSnapshot> existingCollections,
-        HashSet<Guid> claimed,
-        Guid seedId)
-    {
-        return registry.Entries
-            .Where(entry => !claimed.Contains(entry.Key)
-                && entry.Value.Kind == CollectionSourceKind.Seed
-                && entry.Value.SeedId == seedId)
             .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
             .FirstOrDefault(collection => collection is not null);
     }
