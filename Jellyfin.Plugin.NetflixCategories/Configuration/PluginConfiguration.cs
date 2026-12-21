@@ -52,13 +52,6 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool EnableOrphanCleanup { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the optional TMDB API key used to fetch posters for Recommendation Collections whose Seed
-    /// poster cannot be resolved locally. Defaults to the empty string (source skipped); configurations predating
-    /// this field keep the source skipped. The key is never logged or committed.
-    /// </summary>
-    public string TmdbApiKey { get; set; } = string.Empty;
-
-    /// <summary>
     /// Gets the shared upper bound the Max Items Per Category input reflects: the settings page
     /// reads this instead of restating the number. Computed from the shared member cap — served
     /// read-only with the configuration for the page; never user-editable, never persisted.
