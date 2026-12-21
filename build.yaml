@@ -1,7 +1,7 @@
 name: "Netflix Categories"
 guid: "f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656"
 imageUrl: ""
-version: 2.0.0.0
+version: 3.0.0.0
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "Netflix-like category collections for Jellyfin"
