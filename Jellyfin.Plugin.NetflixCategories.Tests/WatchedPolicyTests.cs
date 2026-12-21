@@ -3,10 +3,10 @@ using Jellyfin.Plugin.NetflixCategories.Engine;
 namespace Jellyfin.Plugin.NetflixCategories.Tests;
 
 /// <summary>
-/// External-behaviour tests for the any-user Watched policy: which items are
-/// Watched and when each was last played, as decided by
-/// <see cref="WatchedPolicy"/>. Pure records only — no Jellyfin types or mocks
-/// are involved.
+/// External-behaviour tests for the Watched policy: which items are Watched
+/// (any-user) or User-Watched (per user), and when each was last played, as
+/// decided by <see cref="WatchedPolicy"/>. Pure records only — no Jellyfin
+/// types or mocks are involved.
 /// </summary>
 public class WatchedPolicyTests
 {
@@ -197,5 +197,33 @@ public class WatchedPolicyTests
 
         Assert.Contains(movie.Id, state.WatchedIds);
         Assert.Empty(state.LastPlayedById);
+    }
+
+    [Fact]
+    public void ComputePerUser_ReturnsEachUsersOwnWatchedIds()
+    {
+        // A user's User-Watched set is derived from that user's own playback
+        // records only: one user's playback never changes another user's set.
+        var aliceMovie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var bobMovie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var aliceId = Guid.NewGuid();
+        var bobId = Guid.NewGuid();
+
+        var states = WatchedPolicy.ComputePerUser(
+            [aliceMovie, bobMovie],
+            [],
+            new Dictionary<Guid, IEnumerable<PlaybackRecord>>
+            {
+                [aliceId] = [new PlaybackRecord(aliceMovie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: null)],
+                [bobId] = [new PlaybackRecord(bobMovie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: null)],
+            });
+
+        var alice = Assert.Single(states, state => state.UserId == aliceId);
+        Assert.Contains(aliceMovie.Id, alice.UserWatchedIds);
+        Assert.DoesNotContain(bobMovie.Id, alice.UserWatchedIds);
+
+        var bob = Assert.Single(states, state => state.UserId == bobId);
+        Assert.Contains(bobMovie.Id, bob.UserWatchedIds);
+        Assert.DoesNotContain(aliceMovie.Id, bob.UserWatchedIds);
     }
 }
