@@ -93,7 +93,7 @@ public static class ManagedCollectionPlanner
             }
 
             var name = category.Name.Trim();
-            var source = new CollectionSource(CollectionSourceKind.Category, name);
+            var source = new ProvenanceSource(ProvenanceSourceKind.Category, name);
 
             var registered = FindRegisteredCategory(registry, existingCollections, claimed, name);
             if (registered is not null)
@@ -162,7 +162,7 @@ public static class ManagedCollectionPlanner
             // adopted or renamed — no 1.2.1 legacy exists for them.
             foreach (var seedPlan in seedPlans)
             {
-                var source = new CollectionSource(CollectionSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId, seedPlan.ProviderId);
+                var source = new ProvenanceSource(ProvenanceSourceKind.Seed, seedPlan.SeedTitle, seedPlan.SeedId, seedPlan.ProviderId);
                 var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
                 if (registered is not null)
                 {
@@ -211,7 +211,7 @@ public static class ManagedCollectionPlanner
             var existingCollectionIds = existingCollections.Select(collection => collection.Id).ToHashSet();
             foreach (var (collectionId, source) in registry.Entries)
             {
-                if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Seed)
+                if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Seed)
                 {
                     continue;
                 }
@@ -240,7 +240,7 @@ public static class ManagedCollectionPlanner
         // exists, so its collection is never a cleanup candidate.
         foreach (var (collectionId, source) in registry.Entries)
         {
-            if (claimed.Contains(collectionId) || source.Kind != CollectionSourceKind.Category)
+            if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Category)
             {
                 continue;
             }
@@ -283,7 +283,7 @@ public static class ManagedCollectionPlanner
     {
         return registry.Entries
             .Where(entry => !claimed.Contains(entry.Key)
-                && entry.Value.Kind == CollectionSourceKind.Category
+                && entry.Value.Kind == ProvenanceSourceKind.Category
                 && string.Equals(entry.Value.Name, categoryName, StringComparison.OrdinalIgnoreCase))
             .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
             .FirstOrDefault(collection => collection is not null);
@@ -302,7 +302,7 @@ public static class ManagedCollectionPlanner
     {
         return registry.Entries
             .Where(entry => !claimed.Contains(entry.Key)
-                && entry.Value.Kind == CollectionSourceKind.Seed
+                && entry.Value.Kind == ProvenanceSourceKind.Seed
                 && entry.Value.SeedId == seedId)
             .Select(entry => existingCollections.FirstOrDefault(collection => collection.Id == entry.Key))
             .FirstOrDefault(collection => collection is not null);

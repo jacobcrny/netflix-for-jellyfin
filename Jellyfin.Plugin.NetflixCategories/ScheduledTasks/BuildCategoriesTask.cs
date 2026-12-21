@@ -276,7 +276,7 @@ public class BuildCategoriesTask : IScheduledTask
         // Collections (Seed sources) carry their Seed's poster, falling back
         // through TMDB and Fanart.tv to the default tile when no poster
         // resolves.
-        if (managed.Source.Kind == CollectionSourceKind.Category)
+        if (managed.Source.Kind == ProvenanceSourceKind.Category)
         {
             await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         }
@@ -310,7 +310,7 @@ public class BuildCategoriesTask : IScheduledTask
             // Fail-safe: only an explicit Sync plan synchronizes. The planner
             // states the intent on every Keep, so this branch is the Freeze
             // decision the plan made — not a state re-derived at execution.
-            if (managed.Source.Kind == CollectionSourceKind.Seed)
+            if (managed.Source.Kind == ProvenanceSourceKind.Seed)
             {
                 // A Recommendation Collection whose Seed item was deleted from
                 // the library stays frozen: there is no Seed left to recompute
@@ -334,7 +334,7 @@ public class BuildCategoriesTask : IScheduledTask
         // Collections (Seed sources) carry their Seed's poster, falling back
         // through TMDB and Fanart.tv to the default tile when no poster
         // resolves.
-        if (managed.Source.Kind == CollectionSourceKind.Category)
+        if (managed.Source.Kind == ProvenanceSourceKind.Category)
         {
             await EnsureTileImageAsync(collection, CategoryImages.GetKeyForCategory(managed.Source.Name), cancellationToken).ConfigureAwait(false);
         }
@@ -371,7 +371,7 @@ public class BuildCategoriesTask : IScheduledTask
             return registry;
         }
 
-        var reason = managed.Source.Kind == CollectionSourceKind.Category
+        var reason = managed.Source.Kind == ProvenanceSourceKind.Category
             ? "its Category was removed from configuration"
             : "its Seed aged out of the lookback window";
 
@@ -402,7 +402,7 @@ public class BuildCategoriesTask : IScheduledTask
     /// </summary>
     private IReadOnlyList<Guid> ResolveMemberIds(ManagedCollectionPlan managed, BuildContext context)
     {
-        if (managed.Source.Kind == CollectionSourceKind.Category)
+        if (managed.Source.Kind == ProvenanceSourceKind.Category)
         {
             // The planner stamps the rule onto every plan that directs membership
             // computation, so a category source always resolves here.
@@ -517,7 +517,7 @@ public class BuildCategoriesTask : IScheduledTask
     /// (<see cref="PosterMaterializer"/>), so steady-state runs do no work
     /// and a local Seed poster that appears later wins over an external one.
     /// </summary>
-    private async Task EnsureSeedPosterImageAsync(BoxSet collection, CollectionSource source, PluginConfiguration configuration, CancellationToken cancellationToken)
+    private async Task EnsureSeedPosterImageAsync(BoxSet collection, ProvenanceSource source, PluginConfiguration configuration, CancellationToken cancellationToken)
     {
         var imagePath = Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), "seed-" + source.SeedId + ".jpg");
 
