@@ -327,4 +327,33 @@ public class WatchedPolicyTests
         Assert.Equal(DateTimeKind.Utc, bobStored.Kind);
         Assert.Equal(local.ToUniversalTime(), bobStored);
     }
+
+    [Fact]
+    public void ComputePerUser_OmitsUsersWithoutQualifyingPlayback()
+    {
+        // Users with no qualifying playback records are absent from the
+        // result: a user with no records at all, and a user whose records
+        // carry no playback or sit outside the candidates.
+        var movie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var aliceId = Guid.NewGuid();
+        var silentUserId = Guid.NewGuid();
+        var irrelevantUserId = Guid.NewGuid();
+
+        var states = WatchedPolicy.ComputePerUser(
+            [movie],
+            [],
+            new Dictionary<Guid, IEnumerable<PlaybackRecord>>
+            {
+                [aliceId] = [new PlaybackRecord(movie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: null)],
+                [silentUserId] = [],
+                [irrelevantUserId] =
+                [
+                    new PlaybackRecord(movie.Id, Played: false, PlayCount: 0, PlaybackPositionTicks: 0, LastPlayedDate: null),
+                    new PlaybackRecord(Guid.NewGuid(), Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: null),
+                ],
+            });
+
+        var alice = Assert.Single(states);
+        Assert.Equal(aliceId, alice.UserId);
+    }
 }
