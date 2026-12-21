@@ -63,16 +63,16 @@ public class ProviderIdTests
 
     private static readonly DateTime Now = new(2026, 12, 20, 3, 0, 0, DateTimeKind.Utc);
 
-    private static ItemSnapshot Item(string name, DateTime lastPlayed) => new(
+    private static ItemSnapshot Item(string name, DateTime lastPlayed, string[]? genres = null, bool watched = true) => new(
         Guid.NewGuid(),
         CategoryItemKind.Movie,
         name,
-        [],
+        genres ?? [],
         [],
         null,
         new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
         null,
-        true,
+        watched,
         lastPlayed);
 
     [Fact]
@@ -82,12 +82,14 @@ public class ProviderIdTests
         // RecommendationPlanner: a raw name's trailing "{provider-id}" marker
         // becomes the plan's typed value, normalized — "{tvdb - 466439}" and
         // "{tvdb-466439}" agree — and the value's wire format parses back to
-        // the same value.
-        var normalized = Item("Title (2026) {tvdb - 466439}", Now.AddHours(-1));
-        var verbatim = Item("Other Title {tvdb-466439}", Now.AddHours(-2));
+        // the same value. Each Seed needs a Qualifying Result (an unwatched
+        // title sharing its genre) to be planned at all.
+        var normalized = Item("Title (2026) {tvdb - 466439}", Now.AddHours(-1), ["Drama"]);
+        var verbatim = Item("Other Title {tvdb-466439}", Now.AddHours(-2), ["Drama"]);
+        var match = Item("Match", Now, ["Drama"], watched: false);
 
         var plans = RecommendationPlanner.Plan(
-            [normalized, verbatim],
+            [normalized, verbatim, match],
             new RecommendationSettings(Enabled: true, SeedCount: 5, LookbackDays: 30),
             500,
             Now);
@@ -105,10 +107,11 @@ public class ProviderIdTests
     [Fact]
     public void ExtractedProviderId_IsNullWhenTheNameCarriesNoMarker()
     {
-        var plain = Item("Title", Now.AddHours(-1));
+        var plain = Item("Title", Now.AddHours(-1), ["Drama"]);
+        var match = Item("Match", Now, ["Drama"], watched: false);
 
         var plan = Assert.Single(RecommendationPlanner.Plan(
-            [plain],
+            [plain, match],
             new RecommendationSettings(Enabled: true, SeedCount: 5, LookbackDays: 30),
             500,
             Now));

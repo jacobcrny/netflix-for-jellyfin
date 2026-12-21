@@ -4,10 +4,11 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
 /// Pure planner for Recommendation Collections ("Because You Watched {Title}").
-/// Picks Seeds — the most recently Watched items inside a lookback window — scores
-/// unwatched candidates by plugin-computed similarity (genre overlap plus shared
-/// cast/crew persons), and produces one plan per Seed. Its signatures contain no
-/// Jellyfin types.
+/// Picks Seeds — Watched items inside a lookback window, ranked by how many
+/// Qualifying Results (unwatched items with a positive similarity score) they
+/// ground — scores unwatched candidates by plugin-computed similarity (genre
+/// overlap plus shared cast/crew persons), and produces one plan per Seed.
+/// Its signatures contain no Jellyfin types.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -21,8 +22,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// </para>
 /// <para>
 /// Ordering is deterministic so repeated runs are stable: members are ranked by
-/// score descending, then by name (case-insensitive), then by id; Seeds are picked
-/// by last-played recency descending, then by name, then by id.
+/// score descending, then by name (case-insensitive), then by id; Seeds are
+/// ranked by Qualifying Result count descending, then by last-played recency
+/// descending, then by name, then by id. Seeds that ground no Qualifying
+/// Result are never planned — no empty collection can escape the planner.
 /// </para>
 /// </remarks>
 public static class RecommendationPlanner
@@ -44,7 +47,7 @@ public static class RecommendationPlanner
     /// <param name="settings">The Recommendation Collections settings; a disabled setting yields an empty plan.</param>
     /// <param name="maxItemsPerCategory">The global per-collection cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
-    /// <returns>One plan per Seed, most recent Seed first, each with its collection name and ranked member ids.</returns>
+    /// <returns>One plan per Seed, best-ranked Seed first, each with its collection name and ranked member ids.</returns>
     public static IReadOnlyList<RecommendationCollectionPlan> Plan(
         IEnumerable<ItemSnapshot> items,
         RecommendationSettings settings,
@@ -164,31 +167,53 @@ public static class RecommendationPlanner
     }
 
     /// <summary>
-    /// Picks the Seeds: the <paramref name="settings"/>-capped number of most
-    /// recently Watched items whose last-played timestamp falls inside the
-    /// lookback window (inclusive at the window's edge). Watched items without a
-    /// known last-played timestamp cannot be recency-ranked, and items without a
-    /// name cannot ground a collection name, so both are skipped. Seeds are also
-    /// deduplicated by name (case-insensitive), keeping the most recent: the
-    /// collection name is derived from the Seed's name, so two Seeds sharing a
-    /// name would otherwise plan the same collection twice.
+    /// Picks the Seeds: the <paramref name="settings"/>-capped number of best-ranked
+    /// eligible items within the lookback window (inclusive at the window's edge).
+    /// Ranking is by quality: a Seed's Qualifying Result count — the unwatched items
+    /// its similarity would ground — descending, with last-played recency, name
+    /// (case-insensitive), and id as deterministic tie-breaks. Seeds are also
+    /// deduplicated by name (case-insensitive), keeping the best-ranked version:
+    /// the collection name is derived from the Seed's name, so two Seeds sharing a
+    /// name would otherwise plan the same collection twice. A Seed that grounds no
+    /// Qualifying Result is dropped — a Recommendation Collection must be grounded
+    /// in its Seed, so an ungrounded Seed would plan an empty collection.
     /// </summary>
     private static List<ItemSnapshot> SelectSeeds(List<ItemSnapshot> items, RecommendationSettings settings, DateTime now)
     {
         var seedCount = Math.Clamp(settings.SeedCount, 1, ConfigurationDefaults.MaxSeedCount);
         var lookbackStart = now.AddDays(-Math.Max(settings.LookbackDays, 1));
 
+        // The count pool is every unwatched item: Seeds are Watched, so no Seed
+        // ever lands in it, and this is the same pool members are drawn from.
+        var candidatePool = items.Where(item => !item.Watched).ToList();
+
         return items
             .Where(item => item.Watched
                 && item.LastPlayed is { } lastPlayed
                 && lastPlayed >= lookbackStart
                 && !string.IsNullOrWhiteSpace(item.Name))
-            .OrderByDescending(item => item.LastPlayed)
-            .ThenBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(item => item.Id)
-            .DistinctBy(item => item.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(item => (Item: item, QualifyingResults: CountQualifyingResults(item, candidatePool)))
+            .Where(scored => scored.QualifyingResults > 0)
+            .OrderByDescending(scored => scored.QualifyingResults)
+            .ThenByDescending(scored => scored.Item.LastPlayed)
+            .ThenBy(scored => scored.Item.Name, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(scored => scored.Item.Id)
+            .DistinctBy(scored => scored.Item.Name, StringComparer.OrdinalIgnoreCase)
+            .Select(scored => scored.Item)
             .Take(seedCount)
             .ToList();
+    }
+
+    /// <summary>
+    /// Counts a Seed's Qualifying Results: unwatched candidates whose similarity
+    /// against the Seed scores above zero.
+    /// </summary>
+    private static int CountQualifyingResults(ItemSnapshot seed, List<ItemSnapshot> candidates)
+    {
+        var seedGenres = new HashSet<string>(seed.Genres, StringComparer.OrdinalIgnoreCase);
+        var seedPersons = new HashSet<string>(seed.Persons ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+
+        return candidates.Count(candidate => Score(seedGenres, seedPersons, candidate) > 0);
     }
 
     /// <summary>

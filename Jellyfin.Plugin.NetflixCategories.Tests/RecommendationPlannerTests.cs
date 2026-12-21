@@ -20,7 +20,8 @@ public class RecommendationPlannerTests
         bool watched = false,
         DateTime? lastPlayed = null,
         Guid? id = null,
-        CategoryItemKind kind = CategoryItemKind.Movie) => new(
+        CategoryItemKind kind = CategoryItemKind.Movie,
+        float? communityRating = null) => new(
             id ?? Guid.NewGuid(),
             kind,
             name,
@@ -28,7 +29,7 @@ public class RecommendationPlannerTests
             [],
             null,
             new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            null,
+            communityRating,
             watched,
             lastPlayed,
             persons);
@@ -45,25 +46,32 @@ public class RecommendationPlannerTests
         RecommendationPlanner.Plan(items, settings ?? Settings(), maxItems, Now);
 
     [Fact]
-    public void Plan_PicksTheMostRecentlyWatchedItemsAsSeedsMostRecentFirst()
+    public void Plan_RanksSeedsByQualifyingResultCountRatherThanRecency()
     {
-        var threeDaysAgo = Item(name: "Three Days", watched: true, lastPlayed: Now.AddHours(-3));
-        var yesterday = Item(name: "Yesterday", watched: true, lastPlayed: Now.AddHours(-1));
-        var twoDaysAgo = Item(name: "Two Days", watched: true, lastPlayed: Now.AddHours(-2));
-        var unwatched = Item(name: "Unwatched");
+        // Quality beats recency: an older Watched item with more Qualifying
+        // Results wins the Seed slot over a more recently Watched one with fewer.
+        var rich = Item(name: "Rich", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-3));
+        var poor = Item(name: "Poor", genres: ["Comedy"], watched: true, lastPlayed: Now.AddHours(-1));
+        var richMatchA = Item(name: "Rich Match A", genres: ["Drama"]);
+        var richMatchB = Item(name: "Rich Match B", genres: ["Drama"]);
+        var poorMatch = Item(name: "Poor Match", genres: ["Comedy"]);
 
-        // Input order is deliberately scrambled: the planner ranks by recency.
-        var plans = Plan([threeDaysAgo, unwatched, yesterday, twoDaysAgo]);
+        // Input order is deliberately scrambled: the planner ranks by result count.
+        var plans = Plan([poorMatch, poor, richMatchB, rich, richMatchA]);
 
-        Assert.Equal(["Yesterday", "Two Days", "Three Days"], plans.Select(plan => plan.SeedTitle));
+        Assert.Equal([rich.Name, poor.Name], plans.Select(plan => plan.SeedTitle));
+        Assert.All(plans, plan => Assert.NotEmpty(plan.MemberIds));
     }
 
     [Fact]
     public void Plan_CapsSeedsAtTheConfiguredCount()
     {
+        // Every title has exactly one Qualifying Result: the counts tie, so the
+        // recency tie-break decides — and the run still plans exactly SeedCount.
         var items = Enumerable.Range(0, 4)
-            .Select(i => Item(name: $"Title {i}", watched: true, lastPlayed: Now.AddHours(-i)))
+            .Select(i => Item(name: $"Title {i}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-i)))
             .ToList();
+        items.Add(Item(name: "Shared Match", genres: ["Drama"]));
 
         var plans = Plan(items, Settings(seedCount: 2));
 
@@ -75,10 +83,13 @@ public class RecommendationPlannerTests
     {
         // More Watched items and a higher requested count than the shared cap:
         // a run plans exactly ConfigurationDefaults.MaxSeedCount Recommendations —
-        // the same cap the settings page reflects for its seeds input.
+        // the same cap the settings page reflects for its seeds input. Every
+        // title carries one Qualifying Result, so the count ties and recency
+        // decides the order the cap cuts.
         var items = Enumerable.Range(0, ConfigurationDefaults.MaxSeedCount + 10)
-            .Select(i => Item(name: $"Title {i}", watched: true, lastPlayed: Now.AddMinutes(-i)))
+            .Select(i => Item(name: $"Title {i}", genres: ["Drama"], watched: true, lastPlayed: Now.AddMinutes(-i)))
             .ToList();
+        items.Add(Item(name: "Shared Match", genres: ["Drama"]));
 
         var plans = Plan(items, Settings(seedCount: ConfigurationDefaults.MaxSeedCount + 100));
 
@@ -88,9 +99,9 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_SelectsOnlyWatchedItemsWithinTheLookbackWindow()
     {
-        var recent = Item(name: "Recent", watched: true, lastPlayed: Now.AddDays(-2));
-        var agedOut = Item(name: "Aged Out", watched: true, lastPlayed: Now.AddDays(-31));
-        var unwatchedRecent = Item(name: "Unwatched", lastPlayed: Now.AddHours(-1));
+        var recent = Item(name: "Recent", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-2));
+        var agedOut = Item(name: "Aged Out", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-31));
+        var unwatchedRecent = Item(name: "Unwatched", genres: ["Drama"], lastPlayed: Now.AddHours(-1));
 
         var plans = Plan([agedOut, unwatchedRecent, recent], Settings(lookbackDays: 30));
 
@@ -100,10 +111,11 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_TreatsTheLookbackWindowEdgeAsInclusive()
     {
-        var atEdge = Item(name: "At Edge", watched: true, lastPlayed: Now.AddDays(-30));
-        var justOutside = Item(name: "Just Outside", watched: true, lastPlayed: Now.AddDays(-30).AddMinutes(-1));
+        var atEdge = Item(name: "At Edge", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-30));
+        var justOutside = Item(name: "Just Outside", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-30).AddMinutes(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([justOutside, atEdge], Settings(lookbackDays: 30));
+        var plans = Plan([justOutside, atEdge, match], Settings(lookbackDays: 30));
 
         Assert.Equal([atEdge.Name], plans.Select(plan => plan.SeedTitle));
     }
@@ -113,10 +125,11 @@ public class RecommendationPlannerTests
     {
         // A Watched item with no last-played timestamp cannot be recency-ranked,
         // so it never grounds a Recommendation Collection.
-        var playedNoDate = Item(name: "Played No Date", watched: true, lastPlayed: null);
-        var dated = Item(name: "Dated", watched: true, lastPlayed: Now.AddHours(-1));
+        var playedNoDate = Item(name: "Played No Date", genres: ["Drama"], watched: true, lastPlayed: null);
+        var dated = Item(name: "Dated", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([playedNoDate, dated]);
+        var plans = Plan([playedNoDate, dated, match]);
 
         Assert.Equal([dated.Name], plans.Select(plan => plan.SeedTitle));
     }
@@ -125,43 +138,50 @@ public class RecommendationPlannerTests
     public void Plan_SkipsSeedsWithoutAName()
     {
         // A nameless item cannot ground a "Because You Watched {Title}" name.
-        var nameless = Item(name: "   ", watched: true, lastPlayed: Now.AddHours(-1));
-        var named = Item(name: "Named", watched: true, lastPlayed: Now.AddHours(-2));
+        var nameless = Item(name: "   ", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var named = Item(name: "Named", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([nameless, named]);
+        var plans = Plan([nameless, named, match]);
 
         Assert.Equal([named.Name], plans.Select(plan => plan.SeedTitle));
     }
 
     [Fact]
-    public void Plan_DeduplicatesSeedsByNameKeepingTheMostRecent()
+    public void Plan_DeduplicatesSeedsByNameKeepingTheBestRanked()
     {
-        // Two versions of the same title share one collection name: one Recommendation
-        // Collection per name, grounded in the most recently Watched version (case-insensitive).
-        var older = Item(name: "Hamlet", watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
-        var newer = Item(name: "hamlet", watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        // Two versions of the same title share one collection name: the dedup
+        // keeps the best-ranked version — most Qualifying Results first, with
+        // recency only as the tie-break (case-insensitive).
+        var weakerNewer = Item(name: "Hamlet", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var strongerOlder = Item(name: "hamlet", genres: ["Drama", "Action"], watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var dramaMatch = Item(name: "Drama Match", genres: ["Drama"]);
+        var actionMatch = Item(name: "Action Match", genres: ["Action"]);
 
-        var plans = Plan([older, newer]);
+        var plans = Plan([weakerNewer, strongerOlder, dramaMatch, actionMatch]);
 
         var plan = Assert.Single(plans);
-        Assert.Equal(newer.Id, plan.SeedId);
+        Assert.Equal(strongerOlder.Id, plan.SeedId);
         Assert.Equal("hamlet", plan.SeedTitle);
         Assert.Equal("Because You Watched hamlet", plan.CollectionName);
     }
 
     [Fact]
-    public void Plan_BreaksSeedTiesDeterministicallyByNameThenId()
+    public void Plan_BreaksSeedTiesDeterministicallyByRecencyThenNameThenId()
     {
-        var played = Now.AddHours(-2);
-        var zeta = Item(name: "Zeta", watched: true, lastPlayed: played, id: Guid.Parse("33333333-3333-3333-3333-333333333333"));
-        var alpha = Item(name: "Alpha", watched: true, lastPlayed: played, id: Guid.Parse("44444444-4444-4444-4444-444444444444"));
-        var sameNameLow = Item(name: "Same", watched: true, lastPlayed: played, id: Guid.Parse("00000000-0000-0000-0000-000000000001"));
-        var sameNameHigh = Item(name: "Same", watched: true, lastPlayed: played, id: Guid.Parse("00000000-0000-0000-0000-000000000002"));
+        // Equal Qualifying Result counts fall to last-played recency (the most
+        // recent "Zeta" leads despite losing on name), then to name, then to id
+        // (the two "Same" items).
+        var recentZeta = Item(name: "Zeta", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("33333333-3333-3333-3333-333333333333"));
+        var olderAlpha = Item(name: "Alpha", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2), id: Guid.Parse("44444444-4444-4444-4444-444444444444"));
+        var olderSameLow = Item(name: "Same", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2), id: Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        var olderSameHigh = Item(name: "Same", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2), id: Guid.Parse("00000000-0000-0000-0000-000000000002"));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([zeta, alpha, sameNameHigh, sameNameLow]);
+        var plans = Plan([olderSameHigh, recentZeta, olderAlpha, match, olderSameLow]);
 
-        Assert.Equal(["Alpha", "Same", "Zeta"], plans.Select(plan => plan.SeedTitle));
-        Assert.Equal(sameNameLow.Id, plans[1].SeedId);
+        Assert.Equal(["Zeta", "Alpha", "Same"], plans.Select(plan => plan.SeedTitle));
+        Assert.Equal(olderSameLow.Id, plans[2].SeedId);
     }
 
     [Fact]
@@ -221,18 +241,18 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
-    public void Plan_DropsCandidatesWithoutAnyOverlap()
+    public void Plan_ProducesNoPlanForASeedWithoutQualifyingResults()
     {
         // A Recommendation Collection must be grounded in its Seed: unwatched items
         // sharing neither a genre nor a person never make the collection, even with
-        // cap room left.
+        // cap room left — and a Seed left with zero Qualifying Results is never
+        // planned at all, so no empty member list can escape the planner.
         var seed = Item(name: "Seed", genres: ["Horror"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-1));
         var unrelated = Item(name: "Unrelated", genres: ["Comedy"], persons: ["Bob"]);
 
         var plans = Plan([seed, unrelated]);
 
-        var plan = Assert.Single(plans);
-        Assert.Empty(plan.MemberIds);
+        Assert.Empty(plans);
     }
 
     [Fact]
@@ -272,14 +292,17 @@ public class RecommendationPlannerTests
         // another Seed's — even when they would score highly against each other.
         var seedA = Item(name: "Seed A", genres: ["Drama"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-1));
         var seedB = Item(name: "Seed B", genres: ["Drama"], persons: ["Alice"], watched: true, lastPlayed: Now.AddHours(-2));
+        var candidate = Item(name: "Candidate", genres: ["Drama"], persons: ["Alice"]);
 
-        var plans = Plan([seedA, seedB]);
+        var plans = Plan([seedA, seedB, candidate]);
 
         Assert.Equal(2, plans.Count);
-        Assert.DoesNotContain(seedA.Id, plans[0].MemberIds);
-        Assert.DoesNotContain(seedB.Id, plans[0].MemberIds);
-        Assert.DoesNotContain(seedA.Id, plans[1].MemberIds);
-        Assert.DoesNotContain(seedB.Id, plans[1].MemberIds);
+        Assert.All(plans, plan =>
+        {
+            Assert.DoesNotContain(seedA.Id, plan.MemberIds);
+            Assert.DoesNotContain(seedB.Id, plan.MemberIds);
+            Assert.Equal([candidate.Id], plan.MemberIds);
+        });
     }
 
     [Fact]
@@ -347,9 +370,10 @@ public class RecommendationPlannerTests
     public void Plan_NamesCollectionsBecauseYouWatchedWithoutPrefix()
     {
         var played = Now.AddHours(-3);
-        var seed = Item(name: "Dark Matter", watched: true, lastPlayed: played, id: Guid.Parse("77777777-7777-7777-7777-777777777777"));
+        var seed = Item(name: "Dark Matter", genres: ["Drama"], watched: true, lastPlayed: played, id: Guid.Parse("77777777-7777-7777-7777-777777777777"));
+        var match = Item(name: "Recommendation", genres: ["Drama"]);
 
-        var plans = Plan([seed]);
+        var plans = Plan([seed, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal(seed.Id, plan.SeedId);
@@ -362,9 +386,10 @@ public class RecommendationPlannerTests
     {
         // Jellyfin appends provider-metadata suffixes like "{tvdb-…}" to some item
         // names; the Recommendation Collection name must present the clean title.
-        var seed = Item(name: "Title (2026) {tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+        var seed = Item(name: "Title (2026) {tvdb-466439}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([seed]);
+        var plans = Plan([seed, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title (2026)", plan.SeedTitle);
@@ -375,11 +400,14 @@ public class RecommendationPlannerTests
     public void Plan_DeduplicatesSeedsByCleanedNameKeepingTheMostRecent()
     {
         // A raw and a cleaned variant of one title share one collection name: the
-        // dedup key is the cleaned name, so the two never plan duplicate collections.
-        var rawVariant = Item(name: "Hamlet {tvdb-111}", watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
-        var cleanVariant = Item(name: "Hamlet", watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        // dedup key is the cleaned name, so the two never plan duplicate
+        // collections. Both carry one Qualifying Result, so the recency
+        // tie-break decides the winner.
+        var rawVariant = Item(name: "Hamlet {tvdb-111}", genres: ["Drama"], watched: true, lastPlayed: Now.AddDays(-5), id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var cleanVariant = Item(name: "Hamlet", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1), id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([rawVariant, cleanVariant]);
+        var plans = Plan([rawVariant, cleanVariant, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal(cleanVariant.Id, plan.SeedId);
@@ -390,10 +418,12 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_StripsTmdbAndImdbSuffixesAlongsideTvdb()
     {
-        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", watched: true, lastPlayed: Now.AddHours(-1));
-        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", watched: true, lastPlayed: Now.AddHours(-2));
+        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", genres: ["Comedy"], watched: true, lastPlayed: Now.AddHours(-2));
+        var dramaMatch = Item(name: "Drama Match", genres: ["Drama"]);
+        var comedyMatch = Item(name: "Comedy Match", genres: ["Comedy"]);
 
-        var plans = Plan([tmdbSeed, imdbSeed]);
+        var plans = Plan([tmdbSeed, imdbSeed, dramaMatch, comedyMatch]);
 
         Assert.Equal(["Arrival", "Shadow"], plans.Select(plan => plan.SeedTitle));
         Assert.Equal(["Because You Watched Arrival", "Because You Watched Shadow"], plans.Select(plan => plan.CollectionName));
@@ -406,9 +436,10 @@ public class RecommendationPlannerTests
         // token "{tvdb-466439}" is carried on the plan so the adapter can resolve
         // an external poster for the Seed even after the item is gone from the
         // library. The collection name still carries the clean title.
-        var seed = Item(name: "Title (2026) {tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+        var seed = Item(name: "Title (2026) {tvdb-466439}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([seed]);
+        var plans = Plan([seed, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title (2026)", plan.SeedTitle);
@@ -418,10 +449,12 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_ExtractsTmdbAndImdbProviderIdsAlongsideTvdb()
     {
-        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", watched: true, lastPlayed: Now.AddHours(-1));
-        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", watched: true, lastPlayed: Now.AddHours(-2));
+        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", genres: ["Comedy"], watched: true, lastPlayed: Now.AddHours(-2));
+        var dramaMatch = Item(name: "Drama Match", genres: ["Drama"]);
+        var comedyMatch = Item(name: "Comedy Match", genres: ["Comedy"]);
 
-        var plans = Plan([tmdbSeed, imdbSeed]);
+        var plans = Plan([tmdbSeed, imdbSeed, dramaMatch, comedyMatch]);
 
         Assert.Equal(
             [new ProviderId(ProviderKind.Tmdb, "329865"), new ProviderId(ProviderKind.Imdb, "tt0111161")],
@@ -433,9 +466,10 @@ public class RecommendationPlannerTests
     {
         // The token is normalized: whitespace inside the marker is trimmed and
         // the provider is lower-cased, so {tvdb - 466439} stores as tvdb-466439.
-        var seed = Item(name: "Title {tvdb - 466439}", watched: true, lastPlayed: Now.AddHours(-1));
+        var seed = Item(name: "Title {tvdb - 466439}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([seed]);
+        var plans = Plan([seed, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title", plan.SeedTitle);
@@ -448,9 +482,10 @@ public class RecommendationPlannerTests
         // Adjacent stacked markers strip together; the first marker's token is the
         // one kept. (Markers separated by whitespace are not a trailing suffix the
         // strip pass removes, so they are not extraction candidates either.)
-        var seed = Item(name: "Title {tmdb-329865}{tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
+        var seed = Item(name: "Title {tmdb-329865}{tvdb-466439}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([seed]);
+        var plans = Plan([seed, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title", plan.SeedTitle);
@@ -462,11 +497,13 @@ public class RecommendationPlannerTests
     {
         // No trailing provider-ID marker → no provider id; braced text elsewhere
         // in the title is not a provider marker either.
-        var plain = Item(name: "Dark Matter", watched: true, lastPlayed: Now.AddHours(-1));
-        var embedded = Item(name: "Se7en {brave}", watched: true, lastPlayed: Now.AddHours(-2));
+        var plain = Item(name: "Dark Matter", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var embedded = Item(name: "Se7en {brave}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([plain, embedded]);
+        var plans = Plan([plain, embedded, match]);
 
+        Assert.Equal(2, plans.Count);
         Assert.All(plans, plan => Assert.Null(plan.ProviderId));
     }
 
@@ -475,10 +512,11 @@ public class RecommendationPlannerTests
     {
         // Stripping is anchored at the end of the name and limited to provider-ID
         // markers: braced text elsewhere in the title is preserved verbatim.
-        var plain = Item(name: "Dark Matter", watched: true, lastPlayed: Now.AddHours(-1));
-        var embedded = Item(name: "Se7en {brave} {tvdb-1}", watched: true, lastPlayed: Now.AddHours(-2));
+        var plain = Item(name: "Dark Matter", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var embedded = Item(name: "Se7en {brave} {tvdb-1}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([plain, embedded]);
+        var plans = Plan([plain, embedded, match]);
 
         Assert.Equal(["Dark Matter", "Se7en {brave}"], plans.Select(plan => plan.SeedTitle));
     }
@@ -488,10 +526,11 @@ public class RecommendationPlannerTests
     {
         // A name that is nothing but the suffix cleans to empty, exactly like a
         // nameless item: it cannot ground a collection name.
-        var suffixOnly = Item(name: "{tvdb-466439}", watched: true, lastPlayed: Now.AddHours(-1));
-        var named = Item(name: "Named", watched: true, lastPlayed: Now.AddHours(-2));
+        var suffixOnly = Item(name: "{tvdb-466439}", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var named = Item(name: "Named", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-2));
+        var match = Item(name: "Match", genres: ["Drama"]);
 
-        var plans = Plan([suffixOnly, named]);
+        var plans = Plan([suffixOnly, named, match]);
 
         var plan = Assert.Single(plans);
         Assert.Equal(named.Id, plan.SeedId);
