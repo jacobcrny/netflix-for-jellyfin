@@ -45,10 +45,10 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <remarks>
     /// <see cref="PosterMaterializer"/> is deliberately constructed here rather
-    /// than injected: it is an internal, container-unregistered helper, and both
-    /// of its inputs — <c>IItemPersistenceService</c> and the logger — are
-    /// themselves constructor-injected above, so the dependency is visible to
-    /// the reader without adding container registrations for an internal module.
+    /// than injected: it is an internal, container-unregistered helper, and its
+    /// input — <c>IItemPersistenceService</c> — is itself constructor-injected
+    /// above, so the dependency is visible to the reader without adding
+    /// container registrations for an internal module.
     /// </remarks>
     public BuildCategoriesTask(
         IItemPersistenceService itemPersistenceService,
@@ -67,7 +67,7 @@ public class BuildCategoriesTask : IScheduledTask
         _userManager = userManager;
         _userDataManager = userDataManager;
         _logger = logger;
-        _posterMaterializer = new PosterMaterializer(itemPersistenceService, logger);
+        _posterMaterializer = new PosterMaterializer(itemPersistenceService);
     }
 
     public string Name => "Build Netflix Categories";
@@ -211,13 +211,39 @@ public class BuildCategoriesTask : IScheduledTask
             cancellationToken.ThrowIfCancellationRequested();
 
             registry = await ApplyPlaylistActionAsync(action, registry).ConfigureAwait(false);
+
+            // A created playlist is registered and saved the moment it exists:
+            // from this point the playlist is a real artifact, and losing its
+            // registration to a crash later in the run would leave an owned
+            // playlist outside the registry — never reconciled or deleted
+            // again. Every other registration change waits for the final save.
+            if (action.Outcome == PlaylistReconciliationOutcome.Create)
+            {
+                SaveRegistry(registryPath, registry);
+            }
+
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
         registry = PruneStaleRegistryEntries(registry, context);
 
-        // Saved once at the end of the run, atomically. A crash mid-run loses the
-        // registrations, and the next run re-migrates idempotently.
+        // Saved once more at the end of the run, atomically. Creations were
+        // already persisted per playlist above; this final save covers the
+        // remaining registration changes. A crash mid-run loses those, and the
+        // next run re-migrates idempotently.
+        SaveRegistry(registryPath, registry);
+
+        progress.Report(100D);
+        _logger.LogInformation("Finished building Netflix Categories collections");
+    }
+
+    /// <summary>
+    /// Saves the provenance registry atomically. A save failure is logged, not
+    /// thrown: the registry is recoverable state, and the next run re-migrates
+    /// from the library.
+    /// </summary>
+    private void SaveRegistry(string registryPath, ProvenanceRegistry registry)
+    {
         try
         {
             ProvenanceRegistryFile.Save(registryPath, registry);
@@ -226,9 +252,6 @@ public class BuildCategoriesTask : IScheduledTask
         {
             _logger.LogError(ex, "Failed to save the provenance registry; the next run will re-migrate from the library");
         }
-
-        progress.Report(100D);
-        _logger.LogInformation("Finished building Netflix Categories collections");
     }
 
     /// <summary>
@@ -498,8 +521,16 @@ public class BuildCategoriesTask : IScheduledTask
         }).ConfigureAwait(false);
 
         // CreatePlaylist returns the new id in "N" format; the registry stores
-        // the Guid.
-        var playlistId = Guid.Parse(result.Id);
+        // the Guid. An unparseable id would mean registering an artifact the
+        // plugin can never point at again, so the run aborts here — Jellyfin's
+        // task runner surfaces the exception — rather than record a wrong
+        // ownership link.
+        if (!Guid.TryParse(result.Id, out var playlistId))
+        {
+            _logger.LogError("CreatePlaylist returned an unparseable playlist id \"{PlaylistId}\"; aborting the run so ownership is never recorded wrong", result.Id);
+            throw new InvalidOperationException($"CreatePlaylist returned an unparseable playlist id \"{result.Id}\" for Recommendation Playlist \"{action.PlaylistName}\".");
+        }
+
         _logger.LogInformation("Created Recommendation Playlist {PlaylistName} for user {UserId} with {ItemCount} items", action.PlaylistName, action.UserId, action.MemberIds.Count);
 
         return registry.WithPlaylist(
@@ -636,6 +667,11 @@ public class BuildCategoriesTask : IScheduledTask
         {
             if (source.PlaylistId is { } playlistId && ownedById.TryGetValue(playlistId, out var playlist))
             {
+                // The member order is the playlist's real order, not an
+                // enumeration artifact: Jellyfin persists linked children with
+                // an explicit sort order — the array order on write, ordered
+                // on read — so the reconciliation planner's order-sensitive
+                // comparison sees the order the playlist actually has.
                 snapshots.Add(new OwnedPlaylistSnapshot(
                     playlistId,
                     playlist.Name,
@@ -744,7 +780,6 @@ public class BuildCategoriesTask : IScheduledTask
             CategoryImages.GetImageBytes(imageKey),
             CategoryImages.Width,
             CategoryImages.Height,
-            sourceLabel: null,
             cancellationToken);
     }
 
