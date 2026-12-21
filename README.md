@@ -71,7 +71,7 @@ The plugin records the collections it owns in a **Provenance Registry**: a JSON 
 
 On the first run (or after a lost registry), legacy collections are migrated: a collection named exactly like an enabled Category is adopted, and one named "Netflix - {Category}" is renamed to drop the prefix, then adopted. The rules are idempotent, so a lost registry re-migrates safely.
 
-A Managed Collection whose Category was removed from configuration, or whose Seed aged out of the lookback window, is an **Orphaned Collection**. A Recommendation Collection whose Seed *item* was deleted from the library is not orphaned — it is kept frozen, with its poster still resolved from external sources (see above). The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted.
+A Managed Collection whose Category was removed from configuration, or a registered Recommendation Collection whose Seed is no longer selected — aged out of the lookback window, has no Qualifying Results, or was pushed out of the top Seed count — is an **Orphaned Collection**. A Recommendation Collection whose Seed *item* was deleted from the library is not orphaned — it is kept frozen, with its poster still resolved from external sources (see above). The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted.
 
 ## Settings at a glance
 

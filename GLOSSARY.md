@@ -29,7 +29,7 @@ An item inside a **Managed Collection** that is no longer a **Match** for its **
 _Avoid_: orphaned item
 
 **Orphaned Collection**:
-A **Managed Collection** whose **Category** no longer exists in the plugin's configuration, or whose **Seed** has aged out of the lookback window; a candidate for cleanup.
+A **Managed Collection** whose **Category** no longer exists in the plugin's configuration, or whose **Seed** is no longer selected — aged out of the lookback window, has no **Qualifying Results**, or was pushed out of the top **Seed** count; a candidate for cleanup.
 _Avoid_: stale collection, leftover collection
 
 **Watched** (item):
