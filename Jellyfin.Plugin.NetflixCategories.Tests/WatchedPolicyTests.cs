@@ -296,4 +296,35 @@ public class WatchedPolicyTests
         Assert.Contains(movie.Id, bob.UserWatchedIds);
         Assert.DoesNotContain(series.Id, bob.UserWatchedIds);
     }
+
+    [Fact]
+    public void ComputePerUser_NormalizesTimestampsToUtc()
+    {
+        // Timestamp normalization applies per user: an Unspecified value is
+        // treated as UTC (Jellyfin stores naive timestamps as UTC) and a Local
+        // value is converted, each within its own user's state.
+        var aliceMovie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var bobMovie = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var aliceId = Guid.NewGuid();
+        var bobId = Guid.NewGuid();
+        var naive = new DateTime(2026, 8, 14, 9, 5, 0, DateTimeKind.Unspecified);
+        var local = new DateTime(2026, 9, 1, 18, 30, 0, DateTimeKind.Local);
+
+        var states = WatchedPolicy.ComputePerUser(
+            [aliceMovie, bobMovie],
+            [],
+            new Dictionary<Guid, IEnumerable<PlaybackRecord>>
+            {
+                [aliceId] = [new PlaybackRecord(aliceMovie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: naive)],
+                [bobId] = [new PlaybackRecord(bobMovie.Id, Played: true, PlayCount: 1, PlaybackPositionTicks: 0, LastPlayedDate: local)],
+            });
+
+        var aliceStored = Assert.Single(states, state => state.UserId == aliceId).LastPlayedById[aliceMovie.Id];
+        Assert.Equal(DateTimeKind.Utc, aliceStored.Kind);
+        Assert.Equal(new DateTime(2026, 8, 14, 9, 5, 0, DateTimeKind.Utc), aliceStored);
+
+        var bobStored = Assert.Single(states, state => state.UserId == bobId).LastPlayedById[bobMovie.Id];
+        Assert.Equal(DateTimeKind.Utc, bobStored.Kind);
+        Assert.Equal(local.ToUniversalTime(), bobStored);
+    }
 }
