@@ -307,8 +307,9 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_StaysQuietWhenNoUsersWaiveTheRatingBar()
     {
-        // The waiver is the planner's only logging event: with the bar active
-        // for every user, the run is silent.
+        // Neither logging event fires on a healthy run: the bar is active
+        // for every user, and no Nameless Items were skipped — the run is
+        // silent.
         var logger = new RecordingLogger();
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seed = Item(name: "Seed", genres: ["Drama"]);
