@@ -57,14 +57,14 @@ public static class ProvenanceRegistryFile
                 return ProvenanceRegistry.Empty;
             }
 
-            var entries = new Dictionary<Guid, CollectionSource>();
+            var entries = new Dictionary<Guid, ProvenanceSource>();
             foreach (var (key, entry) in file.Collections)
             {
                 if (!Guid.TryParse(key, out var collectionId)
                     || entry is null
-                    || !Enum.TryParse(entry.Source, ignoreCase: true, out CollectionSourceKind kind)
+                    || !Enum.TryParse(entry.Source, ignoreCase: true, out ProvenanceSourceKind kind)
                     || string.IsNullOrWhiteSpace(entry.Name)
-                    || (kind == CollectionSourceKind.Seed && entry.SeedId is null))
+                    || (kind == ProvenanceSourceKind.Seed && entry.SeedId is null))
                 {
                     continue;
                 }
@@ -72,7 +72,7 @@ public static class ProvenanceRegistryFile
                 // The wire-format string on disk parses into the typed
                 // provider-id; anything unparseable loads as null.
                 ProviderId.TryParse(entry.ProviderId, out var providerId);
-                entries[collectionId] = new CollectionSource(kind, entry.Name, entry.SeedId, providerId);
+                entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId, providerId);
             }
 
             return new ProvenanceRegistry(entries);

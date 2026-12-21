@@ -2,7 +2,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
 /// The provenance registry: the plugin's only ownership mechanism. Maps each
-/// managed collection's id to the <see cref="CollectionSource"/> it is derived
+/// managed collection's id to the <see cref="ProvenanceSource"/> it is derived
 /// from. Persisted as a small JSON state file (see <see cref="ProvenanceRegistryFile"/>);
 /// a missing or corrupt file loads as <see cref="Empty"/>, which the
 /// <see cref="ManagedCollectionPlanner"/> treats as the first 2.0 run.
@@ -13,13 +13,13 @@ public sealed record ProvenanceRegistry
     /// An empty registry: no collections are owned. Equivalent to a missing or
     /// corrupt state file — the first-run migration window.
     /// </summary>
-    public static readonly ProvenanceRegistry Empty = new(new Dictionary<Guid, CollectionSource>());
+    public static readonly ProvenanceRegistry Empty = new(new Dictionary<Guid, ProvenanceSource>());
 
     /// <summary>
     /// Initializes the registry with the given collection-id-to-source entries.
     /// </summary>
     /// <param name="entries">The registered collections, keyed by collection id.</param>
-    public ProvenanceRegistry(IReadOnlyDictionary<Guid, CollectionSource> entries)
+    public ProvenanceRegistry(IReadOnlyDictionary<Guid, ProvenanceSource> entries)
     {
         Entries = entries;
     }
@@ -27,7 +27,7 @@ public sealed record ProvenanceRegistry
     /// <summary>
     /// Gets the registered collections, keyed by collection id.
     /// </summary>
-    public IReadOnlyDictionary<Guid, CollectionSource> Entries { get; }
+    public IReadOnlyDictionary<Guid, ProvenanceSource> Entries { get; }
 
     /// <summary>
     /// Gets a value indicating whether the registry owns no collections. An empty
@@ -42,9 +42,9 @@ public sealed record ProvenanceRegistry
     /// <param name="collectionId">The collection's identifier.</param>
     /// <param name="source">The source to record.</param>
     /// <returns>A new registry containing the updated entry.</returns>
-    public ProvenanceRegistry With(Guid collectionId, CollectionSource source)
+    public ProvenanceRegistry With(Guid collectionId, ProvenanceSource source)
     {
-        var entries = new Dictionary<Guid, CollectionSource>(Entries) { [collectionId] = source };
+        var entries = new Dictionary<Guid, ProvenanceSource>(Entries) { [collectionId] = source };
         return new ProvenanceRegistry(entries);
     }
 
@@ -61,7 +61,7 @@ public sealed record ProvenanceRegistry
             return this;
         }
 
-        var entries = new Dictionary<Guid, CollectionSource>(Entries);
+        var entries = new Dictionary<Guid, ProvenanceSource>(Entries);
         entries.Remove(collectionId);
         return new ProvenanceRegistry(entries);
     }

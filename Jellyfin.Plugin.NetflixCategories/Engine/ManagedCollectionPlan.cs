@@ -18,6 +18,6 @@ public sealed record ManagedCollectionPlan(
     ManagedCollectionOutcome Outcome,
     Guid? CollectionId,
     string CollectionName,
-    CollectionSource Source,
+    ProvenanceSource Source,
     ManagedCollectionKeepIntent? KeepIntent = null,
     CategoryRule? Rule = null);

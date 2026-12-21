@@ -32,8 +32,8 @@ public class ProvenanceRegistryFileTests : IDisposable
         var seedCollectionId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
         return ProvenanceRegistry.Empty
-            .With(categoryCollectionId, new CollectionSource(CollectionSourceKind.Category, "Horror"))
-            .With(seedCollectionId, new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439")));
+            .With(categoryCollectionId, new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"))
+            .With(seedCollectionId, new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439")));
     }
 
     [Fact]
@@ -101,7 +101,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
         Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
@@ -124,7 +124,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
         Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
@@ -151,8 +151,8 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(2, registry.Entries.Count);
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Category, "Horror"), registry.Entries[validId]);
-        Assert.Contains(registry.Entries.Values, source => source.Kind == CollectionSourceKind.Seed && source.SeedId == seedId);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"), registry.Entries[validId]);
+        Assert.Contains(registry.Entries.Values, source => source.Kind == ProvenanceSourceKind.Seed && source.SeedId == seedId);
     }
 
     [Fact]

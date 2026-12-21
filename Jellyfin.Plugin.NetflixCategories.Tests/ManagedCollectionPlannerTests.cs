@@ -21,11 +21,11 @@ public class ManagedCollectionPlannerTests
 
     private static CollectionSnapshot Collection(string name, Guid? id = null) => new(id ?? Guid.NewGuid(), name);
 
-    private static CollectionSource CategorySource(string name) => new(CollectionSourceKind.Category, name);
+    private static ProvenanceSource CategorySource(string name) => new(ProvenanceSourceKind.Category, name);
 
-    private static CollectionSource SeedSource(string title, Guid seedId, ProviderId? providerId = null) => new(CollectionSourceKind.Seed, title, seedId, providerId);
+    private static ProvenanceSource SeedSource(string title, Guid seedId, ProviderId? providerId = null) => new(ProvenanceSourceKind.Seed, title, seedId, providerId);
 
-    private static ProvenanceRegistry Registry(params (Guid CollectionId, CollectionSource Source)[] entries) =>
+    private static ProvenanceRegistry Registry(params (Guid CollectionId, ProvenanceSource Source)[] entries) =>
         new(entries.ToDictionary(entry => entry.CollectionId, entry => entry.Source));
 
     /// <summary>
@@ -65,7 +65,7 @@ public class ManagedCollectionPlannerTests
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
         Assert.Equal(collection.Id, plan.CollectionId);
         Assert.Equal("Horror", plan.CollectionName);
-        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+        Assert.Equal(ProvenanceSourceKind.Category, plan.Source.Kind);
         Assert.Equal("Horror", plan.Source.Name);
     }
 
@@ -117,7 +117,7 @@ public class ManagedCollectionPlannerTests
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
         Assert.Equal(collection.Id, plan.CollectionId);
-        Assert.Equal(CollectionSourceKind.Seed, plan.Source.Kind);
+        Assert.Equal(ProvenanceSourceKind.Seed, plan.Source.Kind);
         Assert.Equal(seedId, plan.Source.SeedId);
     }
 
@@ -125,7 +125,7 @@ public class ManagedCollectionPlannerTests
     public void Plan_CarriesTheSeedPlansProviderIdIntoTheSeedSource()
     {
         // The provider id extracted by the RecommendationPlanner rides the plan
-        // into the CollectionSource recorded for a created Recommendation Collection.
+        // into the ProvenanceSource recorded for a created Recommendation Collection.
         var seedId = Guid.NewGuid();
         var seedPlan = SeedPlan("Severance", seedId, new ProviderId(ProviderKind.Tmdb, "329865"));
 
@@ -367,7 +367,7 @@ public class ManagedCollectionPlannerTests
 
         Assert.Equal(ManagedCollectionOutcome.Keep, plan.Outcome);
         Assert.Equal(collection.Id, plan.CollectionId);
-        Assert.Equal(CollectionSourceKind.Seed, plan.Source.Kind);
+        Assert.Equal(ProvenanceSourceKind.Seed, plan.Source.Kind);
         Assert.Equal(seedId, plan.Source.SeedId);
         Assert.Equal("Because You Watched Severance", plan.CollectionName);
     }
@@ -425,7 +425,7 @@ public class ManagedCollectionPlannerTests
         Assert.Equal(ManagedCollectionOutcome.RenameAdopt, plan.Outcome);
         Assert.Equal(legacy.Id, plan.CollectionId);
         Assert.Equal("Horror", plan.CollectionName);
-        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+        Assert.Equal(ProvenanceSourceKind.Category, plan.Source.Kind);
         Assert.Equal("Horror", plan.Source.Name);
     }
 
@@ -457,7 +457,7 @@ public class ManagedCollectionPlannerTests
         Assert.Equal(ManagedCollectionOutcome.Adopt, plan.Outcome);
         Assert.Equal(exact.Id, plan.CollectionId);
         Assert.Equal("Horror", plan.CollectionName);
-        Assert.Equal(CollectionSourceKind.Category, plan.Source.Kind);
+        Assert.Equal(ProvenanceSourceKind.Category, plan.Source.Kind);
     }
 
     [Fact]

@@ -3,7 +3,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <summary>
 /// The kind of source a managed collection is derived from.
 /// </summary>
-public enum CollectionSourceKind
+public enum ProvenanceSourceKind
 {
     /// <summary>The collection mirrors a configured Category.</summary>
     Category,
@@ -20,14 +20,14 @@ public enum CollectionSourceKind
 /// <param name="Name">For a Category source, the Category's configured name; for a Seed source, the Seed's display name.</param>
 /// <param name="SeedId">For a Seed source, the id of the Seed item; null for a Category source.</param>
 /// <param name="ProviderId">For a Seed source, the typed provider-id extracted from the Seed's raw name (see <see cref="ProviderId"/>), used to resolve an external poster when the Seed's local poster is unavailable; null for a Category source or when the Seed's name carried no provider-ID marker.</param>
-public sealed record CollectionSource(CollectionSourceKind Kind, string Name, Guid? SeedId = null, ProviderId? ProviderId = null)
+public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Guid? SeedId = null, ProviderId? ProviderId = null)
 {
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,
     /// or "Because You Watched {Seed name}" for a Seed, formatted by
     /// <see cref="RecommendationCollectionName"/>.
     /// </summary>
-    public string CollectionName => Kind == CollectionSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
+    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
 
     /// <summary>
     /// The single formatter for Recommendation Collection names: "Because You
