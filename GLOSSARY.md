@@ -25,7 +25,7 @@ Aligning a **Managed Collection**'s membership with its **Category**'s current *
 _Avoid_: update, refresh
 
 **Stale Item**:
-An item inside a **Managed Collection** that is no longer a **Match** for its **Category**. Distinct from an **Orphaned Collection**, which is a whole collection whose **Category** is gone.
+An item inside a **Managed Collection** that is no longer a **Match** for its **Category**. Distinct from an **Orphaned Collection**, a whole collection whose **Category** was removed from configuration or whose **Seed** is no longer selected.
 _Avoid_: orphaned item
 
 **Orphaned Collection**:
