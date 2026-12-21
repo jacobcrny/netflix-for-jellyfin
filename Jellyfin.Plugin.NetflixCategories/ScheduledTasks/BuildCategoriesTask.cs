@@ -839,7 +839,13 @@ public class BuildCategoriesTask : IScheduledTask
             }
         }
 
-        logger.LogDebug("Skipped {Count} Nameless Items at snapshot ingestion (null, whitespace-only, or suffix-only name)", namelessSkipped);
+        if (namelessSkipped > 0)
+        {
+            logger.LogDebug(
+                "Skipped {Count} Nameless Item(s) with no usable name at snapshot ingestion (null, whitespace-only, or suffix-only name): a Nameless Item can never be a Match, a Seed, or a member of a curated artifact.",
+                namelessSkipped);
+        }
+
         return snapshots;
     }
 

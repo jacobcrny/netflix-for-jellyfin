@@ -155,8 +155,10 @@ public static class RecommendationPlanner
 
         // The rating bar is decided against this pool alone: waived when no
         // item in the pool reaches it — then similarity alone decides
-        // Qualifying Results and membership for this user. The waiver is the
-        // planner's one logging event, one entry per waived user.
+        // Qualifying Results and membership for this user. The waiver is
+        // one of the planner's two logging events: one Information entry
+        // per waived user, alongside the Debug line carrying the Nameless
+        // Item skip count in Plan.
         var ratingBarWaived = !pool.Any(item => item.CommunityRating >= MinimumCommunityRating);
         if (ratingBarWaived)
         {
