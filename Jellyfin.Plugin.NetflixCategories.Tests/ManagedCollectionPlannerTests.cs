@@ -517,6 +517,116 @@ public class ManagedCollectionPlannerTests
         Assert.Equal(2, plan.Count);
     }
 
+    // ---- Legacy migration (ticket #40) ----
+
+    [Fact]
+    public void PlanLegacyMigration_PlansDeletionsForEveryRegisteredSeedSourcedCollection()
+    {
+        // The registry is the sole ownership proof (ticket #40): every Seed-
+        // sourced entry — a legacy household Recommendation Collection — is a
+        // migration deletion, carrying the collection id and its source.
+        var first = Collection("Because You Watched Severance");
+        var second = Collection("Because You Watched Ted Lasso");
+        var registry = Registry(
+            (first.Id, SeedSource("Severance", Guid.NewGuid())),
+            (second.Id, SeedSource("Ted Lasso", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        Assert.Equal(2, plan.Count);
+        Assert.Contains(plan, deletion => deletion.CollectionId == first.Id);
+        Assert.Contains(plan, deletion => deletion.CollectionId == second.Id);
+        Assert.Equal("Severance", plan.Single(deletion => deletion.CollectionId == first.Id).Source.Name);
+        Assert.Equal(ProvenanceSourceKind.Seed, plan.Single(deletion => deletion.CollectionId == first.Id).Source.Kind);
+    }
+
+    [Fact]
+    public void PlanLegacyMigration_IgnoresCategorySourcedEntries()
+    {
+        // Only Seed-sourced entries are legacy household artifacts: registered
+        // Category Collections stay under the lifecycle planner's Keep/Delete
+        // rules, never the migration's.
+        var category = Collection("Horror");
+        var seed = Collection("Because You Watched Severance");
+        var registry = Registry(
+            (category.Id, CategorySource("Horror")),
+            (seed.Id, SeedSource("Severance", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        var deletion = Assert.Single(plan);
+        Assert.Equal(seed.Id, deletion.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == category.Id);
+    }
+
+    [Fact]
+    public void PlanLegacyMigration_DeletesNothingWhenTheRegistryIsEmpty()
+    {
+        // A lost or corrupt registry loads as empty: zero deletions are planned,
+        // so old household collections stay untouched forever rather than being
+        // guessed at (ticket #40).
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(ProvenanceRegistry.Empty);
+
+        Assert.Empty(plan);
+    }
+
+    [Fact]
+    public void PlanLegacyMigration_NeverTargetsHandMadeCollections()
+    {
+        // The registry is the only ownership proof: a collection that looks
+        // like a legacy household Recommendation Collection — named "Because
+        // You Watched …" — but carries no registry entry is hand-made and is
+        // never targeted, even when a registered collection shares its name.
+        var registered = Collection("Because You Watched Severance");
+        var handMade = Collection("Because You Watched Severance");
+        var registry = Registry((registered.Id, SeedSource("Severance", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        var deletion = Assert.Single(plan);
+        Assert.Equal(registered.Id, deletion.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == handMade.Id);
+    }
+
+    [Fact]
+    public void PlanLegacyMigration_PlansNothingOnceTheDeletionsAreApplied()
+    {
+        // The migration is idempotent (ticket #40): once the planned deletions
+        // are applied — the collection gone and its registry entry dropped —
+        // re-planning the updated registry plans nothing, so repeat runs are
+        // safe.
+        var first = Collection("Because You Watched Severance");
+        var second = Collection("Because You Watched Ted Lasso");
+        var registry = Registry(
+            (first.Id, SeedSource("Severance", Guid.NewGuid())),
+            (second.Id, SeedSource("Ted Lasso", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+        var applied = plan
+            .Aggregate(registry, (current, deletion) => current.Without(deletion.CollectionId));
+
+        Assert.Equal(2, plan.Count);
+        Assert.Empty(ManagedCollectionPlanner.PlanLegacyMigration(applied));
+    }
+
+    [Fact]
+    public void PlanLegacyMigration_IsStableAcrossRepeatedRuns()
+    {
+        // The planner is clock-free and pure, and orders deletions by
+        // collection id: identical registries produce identical plans, so
+        // repeated runs are stable whatever order the registry enumerates in.
+        var first = Collection("Because You Watched Severance");
+        var second = Collection("Because You Watched Ted Lasso");
+        var registry = Registry(
+            (second.Id, SeedSource("Ted Lasso", Guid.NewGuid())),
+            (first.Id, SeedSource("Severance", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+        var repeated = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        Assert.Equal(plan, repeated);
+    }
+
     // ---- Determinism ----
 
     [Fact]
