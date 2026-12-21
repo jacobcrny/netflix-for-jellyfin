@@ -5,12 +5,13 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
 /// Persistence for the <see cref="ProvenanceRegistry"/>: a small JSON state file
-/// mapping collection id to source. Loading is tolerant — a missing, unreadable,
-/// or corrupt file loads as <see cref="ProvenanceRegistry.Empty"/>, which opens
-/// the first-run migration window; the migration rules are idempotent, so a lost
-/// registry re-migrates safely. Saving is atomic — the file is written to a temp
-/// path next to the target and then moved over it, so a crash mid-write can never
-/// leave a half-written registry behind.
+/// mapping Managed Collections to their sources and Recommendation Playlists to
+/// theirs. Loading is tolerant — a missing, unreadable, or corrupt file loads as
+/// <see cref="ProvenanceRegistry.Empty"/>, which opens the first-run migration
+/// window; the migration rules are idempotent, so a lost registry re-migrates
+/// safely. Saving is atomic — the file is written to a temp path next to the
+/// target and then moved over it, so a crash mid-write can never leave a
+/// half-written registry behind.
 /// </summary>
 public static class ProvenanceRegistryFile
 {
@@ -36,9 +37,10 @@ public static class ProvenanceRegistryFile
     /// or future-versioned file yields an empty registry (first-run behaviour);
     /// individual malformed entries — unparseable ids, unknown sources, missing
     /// names, or Seed sources without a SeedId — are skipped rather than failing
-    /// the whole load. A provider id that no longer matches the
-    /// <see cref="ProviderId"/> wire format loads as null: the entry's ownership
-    /// survives a corrupt poster hint.
+    /// the whole load. Playlist entries missing the owning user's id, the Seed's
+    /// id, or the name are skipped the same way. A provider id that no longer
+    /// matches the <see cref="ProviderId"/> wire format loads as null: the
+    /// entry's ownership survives a corrupt poster hint.
     /// </summary>
     /// <param name="path">Full path of the registry file.</param>
     /// <returns>The loaded registry, or <see cref="ProvenanceRegistry.Empty"/> when there is nothing usable to load.</returns>
@@ -52,30 +54,54 @@ public static class ProvenanceRegistryFile
             }
 
             var file = JsonSerializer.Deserialize<RegistryFile>(File.ReadAllText(path), SerializerOptions);
-            if (file?.Collections is null || file.Version > CurrentVersion)
+            if (file is null || file.Version > CurrentVersion || (file.Collections is null && file.Playlists is null))
             {
                 return ProvenanceRegistry.Empty;
             }
 
             var entries = new Dictionary<Guid, ProvenanceSource>();
-            foreach (var (key, entry) in file.Collections)
+            if (file.Collections is not null)
             {
-                if (!Guid.TryParse(key, out var collectionId)
-                    || entry is null
-                    || !Enum.TryParse(entry.Source, ignoreCase: true, out ProvenanceSourceKind kind)
-                    || string.IsNullOrWhiteSpace(entry.Name)
-                    || (kind == ProvenanceSourceKind.Seed && entry.SeedId is null))
+                foreach (var (key, entry) in file.Collections)
                 {
-                    continue;
-                }
+                    if (!Guid.TryParse(key, out var collectionId)
+                        || entry is null
+                        || !Enum.TryParse(entry.Source, ignoreCase: true, out ProvenanceSourceKind kind)
+                        || string.IsNullOrWhiteSpace(entry.Name)
+                        || (kind == ProvenanceSourceKind.Seed && entry.SeedId is null))
+                    {
+                        continue;
+                    }
 
-                // The wire-format string on disk parses into the typed
-                // provider-id; anything unparseable loads as null.
-                ProviderId.TryParse(entry.ProviderId, out var providerId);
-                entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId, providerId);
+                    // The wire-format string on disk parses into the typed
+                    // provider-id; anything unparseable loads as null.
+                    ProviderId.TryParse(entry.ProviderId, out var providerId);
+                    entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId, providerId);
+                }
             }
 
-            return new ProvenanceRegistry(entries);
+            var playlists = new Dictionary<PlaylistKey, ProvenanceSource>();
+            if (file.Playlists is not null)
+            {
+                foreach (var entry in file.Playlists.Values)
+                {
+                    // The entry's own id fields are authoritative; the map key
+                    // is a write-side composite. A playlist entry without a
+                    // parseable user id, Seed id, or name is skipped — the
+                    // rest of the file still loads.
+                    if (entry is null
+                        || string.IsNullOrWhiteSpace(entry.Name)
+                        || entry.UserId is not { } userIdWire || !Guid.TryParse(userIdWire, out var userId)
+                        || entry.SeedId is not { } seedIdWire || !Guid.TryParse(seedIdWire, out var seedId))
+                    {
+                        continue;
+                    }
+
+                    playlists[new PlaylistKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, null, userId);
+                }
+            }
+
+            return new ProvenanceRegistry(entries, playlists);
         }
         catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException)
         {
@@ -110,6 +136,14 @@ public static class ProvenanceRegistryFile
                     SeedId = entry.Value.SeedId,
                     ProviderId = entry.Value.ProviderId?.ToWire(),
                 }),
+            Playlists = registry.Playlists.ToDictionary(
+                entry => $"{entry.Key.UserId}:{entry.Key.SeedId}",
+                entry => new PlaylistFileEntry
+                {
+                    UserId = entry.Value.UserId?.ToString(),
+                    SeedId = entry.Value.SeedId?.ToString(),
+                    Name = entry.Value.Name,
+                }),
         };
 
         var tempPath = path + ".tmp";
@@ -122,6 +156,13 @@ public static class ProvenanceRegistryFile
         public int Version { get; set; }
 
         public Dictionary<string, RegistryFileEntry>? Collections { get; set; }
+
+        /// <summary>
+        /// Recommendation Playlist entries, keyed on the write-side composite
+        /// "{userId}:{seedId}". Absent from registry files written before
+        /// playlist entries existed — those load as no playlists.
+        /// </summary>
+        public Dictionary<string, PlaylistFileEntry>? Playlists { get; set; }
     }
 
     private sealed class RegistryFileEntry
@@ -138,5 +179,23 @@ public static class ProvenanceRegistryFile
         /// unparseable — those load with a null provider id.
         /// </summary>
         public string? ProviderId { get; set; }
+    }
+
+    private sealed class PlaylistFileEntry
+    {
+        /// <summary>
+        /// The owning user's id. Read leniently: an entry missing this, the
+        /// Seed's id, or the name is skipped on load rather than failing the
+        /// whole file.
+        /// </summary>
+        public string? UserId { get; set; }
+
+        /// <summary>
+        /// The id of the Seed item grounding the playlist (see
+        /// <see cref="PlaylistFileEntry.UserId"/> for the lenient read).
+        /// </summary>
+        public string? SeedId { get; set; }
+
+        public string Name { get; set; } = string.Empty;
     }
 }

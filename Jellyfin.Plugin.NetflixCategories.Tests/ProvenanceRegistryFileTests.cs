@@ -52,6 +52,28 @@ public class ProvenanceRegistryFileTests : IDisposable
     }
 
     [Fact]
+    public void SaveThenLoad_RoundTripsPlaylistEntriesWithUserIds()
+    {
+        // Recommendation Playlist entries are keyed on (user, seed) and carry
+        // the owning user's id; they round-trip beside the collection entries
+        // without disturbing them.
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        var registry = SampleRegistry()
+            .WithPlaylist(new PlaylistKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId));
+
+        ProvenanceRegistryFile.Save(FilePath(), registry);
+
+        var loaded = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(registry.Entries.Count, loaded.Entries.Count);
+        Assert.Equal(registry.Playlists.Count, loaded.Playlists.Count);
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            loaded.Playlists[new PlaylistKey(userId, seedId)]);
+    }
+
+    [Fact]
     public void Load_MissingFile_YieldsAnEmptyRegistry()
     {
         var registry = ProvenanceRegistryFile.Load(FilePath());
