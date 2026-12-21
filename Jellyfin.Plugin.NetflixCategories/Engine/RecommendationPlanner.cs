@@ -158,17 +158,10 @@ public static class RecommendationPlanner
                 state.UserId,
                 seed.Seed.Id,
                 seed.Seed.Name,
-                PlaylistName(seed.Seed.Name),
+                ProvenanceSource.RecommendationPlaylistName(seed.Seed.Name),
                 RankMembers(seed.QualifyingResults, cap).Select(item => item.Id).ToList()))
             .ToList();
     }
-
-    /// <summary>
-    /// The single formatter for Recommendation Playlist names: "Because You
-    /// Watched {Seed title}", with no username prefix — the playlist is
-    /// already private to its owner.
-    /// </summary>
-    private static string PlaylistName(string seedTitle) => $"Because You Watched {seedTitle}";
 
     /// <summary>
     /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,

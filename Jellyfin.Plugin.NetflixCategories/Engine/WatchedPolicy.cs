@@ -158,8 +158,9 @@ public static class WatchedPolicy
 
     /// <summary>
     /// Whether a playback record counts as played. Partial/resumable playback
-    /// counts as played: once anyone in the household has started a title, it is
-    /// Watched for everyone.
+    /// counts as played. This one rule feeds both watch semantics — the any-user
+    /// Watched state and each user's User-Watched state — so a record that
+    /// counts here counts under either.
     /// </summary>
     private static bool CountsAsPlayback(PlaybackRecord record)
     {

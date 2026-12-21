@@ -33,18 +33,19 @@ public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Gu
     /// with an owning user — rather than a Managed Collection.
     /// </summary>
     public bool IsPlaylist => Kind == ProvenanceSourceKind.Seed && UserId.HasValue;
+
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,
     /// or "Because You Watched {Seed name}" for a Seed, formatted by
-    /// <see cref="RecommendationCollectionName"/>.
+    /// <see cref="RecommendationPlaylistName"/>.
     /// </summary>
-    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
+    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationPlaylistName(Name) : Name;
 
     /// <summary>
-    /// The single formatter for Recommendation Collection names: "Because You
+    /// The single formatter for Recommendation Playlist names: "Because You
     /// Watched {Seed title}". <see cref="RecommendationPlanner"/> calls it when
-    /// it plans a collection; <see cref="CollectionName"/> calls it when
-    /// reproducing the name from a Seed source.
+    /// it plans a Recommendation Playlist; <see cref="CollectionName"/> calls
+    /// it when reproducing the name from a Seed source.
     /// </summary>
-    public static string RecommendationCollectionName(string seedTitle) => $"Because You Watched {seedTitle}";
+    public static string RecommendationPlaylistName(string seedTitle) => $"Because You Watched {seedTitle}";
 }
