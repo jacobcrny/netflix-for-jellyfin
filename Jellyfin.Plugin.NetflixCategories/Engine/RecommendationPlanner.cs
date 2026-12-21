@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
@@ -27,8 +26,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// unwatched pool reaches 7.0, the rating requirement is waived for that user
 /// and similarity alone decides Qualifying Results and membership. Another
 /// user's playback is not this user's history: items only other users watched
-/// stay in the pool. The waiver is the planner's one logging event — one
-/// Information-level entry per waived user, on the optional <see cref="ILogger"/>.
+/// stay in the pool. The planner logs on the optional <see cref="ILogger"/>:
+/// one Information-level entry per waived user when the valve fires, and one
+/// Debug line carrying the Nameless Item skip count when the input guard
+/// drops items.
 /// </para>
 /// <para>
 /// Ordering is deterministic so repeated runs are stable: users are processed in
@@ -78,7 +79,7 @@ public static class RecommendationPlanner
     /// <param name="settings">The Recommendation settings; a disabled setting yields an empty plan.</param>
     /// <param name="maxItemsPerCategory">The global per-playlist cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
-    /// <param name="logger">Optional logger: the run records the per-user rating-bar waiver at Information level when the valve fires for a user. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
+    /// <param name="logger">Optional logger: the run records the per-user rating-bar waiver at Information level when the valve fires for a user, and one Debug line carrying the Nameless Item skip count when the input guard drops items. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
     /// <returns>One plan per Seed per user, users in user-id order and Seeds best-ranked first within each user, each with the playlist name and ranked member ids.</returns>
     public static IReadOnlyList<RecommendationPlaylistPlan> Plan(
         IEnumerable<ItemSnapshot> items,
@@ -99,8 +100,22 @@ public static class RecommendationPlanner
         // lazy input. Names are stripped of trailing provider-ID metadata
         // suffixes ("{tvdb-…}", "{tmdb-…}", "{imdb-…}") in this input pass, so
         // Seed dedup, playlist names, and member tie-breaks all see one clean
-        // name per title.
-        var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
+        // name per title. The post-clean IsNullOrWhiteSpace filter is the
+        // Nameless Item guard: null, whitespace-only, and suffix-only names
+        // are all dropped here, so a Nameless Item can never be a Seed, a
+        // member, or a Qualifying Result — and a corrupted name can no
+        // longer crash the run mid-way. One Debug line per run carries the
+        // skip count; a healthy run stays silent.
+        var cleaned = items.Select(CleanProviderIdSuffixes).ToList();
+        var snapshot = cleaned.Where(item => !string.IsNullOrWhiteSpace(item.Name)).ToList();
+        var skippedNamelessItems = cleaned.Count - snapshot.Count;
+        if (skippedNamelessItems > 0)
+        {
+            logger?.LogDebug(
+                "Skipped {SkippedNamelessItems} Nameless Item(s) with no usable name: a Nameless Item can never be a Seed or a member of a Recommendation Playlist.",
+                skippedNamelessItems);
+        }
+
         var cap = MemberCap.Clamp(maxItemsPerCategory);
 
         // Users are processed in user-id order so repeated runs are stable,
@@ -140,8 +155,10 @@ public static class RecommendationPlanner
 
         // The rating bar is decided against this pool alone: waived when no
         // item in the pool reaches it — then similarity alone decides
-        // Qualifying Results and membership for this user. The waiver is the
-        // planner's one logging event, one entry per waived user.
+        // Qualifying Results and membership for this user. The waiver is
+        // one of the planner's two logging events: one Information entry
+        // per waived user, alongside the Debug line carrying the Nameless
+        // Item skip count in Plan.
         var ratingBarWaived = !pool.Any(item => item.CommunityRating >= MinimumCommunityRating);
         if (ratingBarWaived)
         {
@@ -185,21 +202,21 @@ public static class RecommendationPlanner
         bool RatingBarWaived);
 
     /// <summary>
-    /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
-    /// e.g. "{tvdb-466439}", "{tmdb-123}", "{imdb-tt0111161}". Matches only at the
-    /// end of the name, so markers embedded mid-title are left alone.
-    /// </summary>
-    private static readonly Regex ProviderIdSuffix = new(
-        @"\s*(?:\{\s*(?:tvdb|tmdb|imdb)\s*-[^}]*\})+\s*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
     /// Returns a snapshot with trailing provider-ID metadata suffixes stripped from
-    /// its name; the same instance when the name has no such suffix.
+    /// its name; the same instance when the name has no such suffix. A Nameless
+    /// Item — a null or whitespace-only name — is returned untouched: the
+    /// regex never receives a null, and the caller's post-clean filter drops
+    /// the item. The stripping itself is the shared <see cref="ItemNameFilter"/>
+    /// rule, so the planner and the ingestion guard can never drift apart.
     /// </summary>
     private static ItemSnapshot CleanProviderIdSuffixes(ItemSnapshot item)
     {
-        var name = ProviderIdSuffix.Replace(item.Name, string.Empty);
+        if (string.IsNullOrWhiteSpace(item.Name))
+        {
+            return item;
+        }
+
+        var name = ItemNameFilter.CleanProviderIdSuffixes(item.Name);
         return name == item.Name ? item : item with { Name = name };
     }
 

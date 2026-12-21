@@ -52,6 +52,10 @@ _Avoid_: row, "for you" row, Recommendation Collection, user collection
 An item the user has not **User-Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Playlist**. When nothing in the user's unwatched pool is highly rated, the rating requirement is waived for that user's run and similarity alone decides.
 _Avoid_: match, recommendation
 
+**Nameless Item**:
+A library item with no usable name: null, whitespace-only, or a name that empties after its trailing provider-ID suffixes are stripped. A **Nameless Item** cannot be a **Match**, a **Seed**, or a **Qualifying Result** — it is invisible to every curated artifact the plugin produces.
+_Avoid_: broken item, unnamed item, empty item
+
 **Disabled Category**:
 A **Category** switched off in configuration. Its **Managed Collection** stays frozen — neither synced nor cleaned up — until the category is re-enabled or removed; a Disabled Category without a **Managed Collection** is not given one until it is re-enabled.
 _Avoid_: archived, paused category
