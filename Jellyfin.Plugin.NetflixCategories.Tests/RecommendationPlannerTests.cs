@@ -29,7 +29,8 @@ public class RecommendationPlannerTests
             [],
             null,
             new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc),
-            communityRating);
+            communityRating,
+            Persons: persons);
 
     private static UserWatchedState State(Guid userId, params (Guid ItemId, DateTime? LastPlayed)[] playback) =>
         new(
@@ -513,6 +514,305 @@ public class RecommendationPlannerTests
         var plans = Plan([seed, unrelated], states);
 
         Assert.Empty(plans);
+    }
+
+    [Fact]
+    public void Plan_RanksMembersByGenreOverlap()
+    {
+        // More shared genres means a higher similarity score: the two-genre
+        // candidate outranks the one-genre candidate, and the zero-overlap
+        // candidate is dropped — a playlist must be grounded in its Seed.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Action", "Sci-Fi"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var twoGenres = Item(name: "Two", genres: ["Action", "Sci-Fi", "Drama"]);
+        var oneGenre = Item(name: "One", genres: ["Action"]);
+        var noOverlap = Item(name: "None", genres: ["Comedy"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, twoGenres, oneGenre, noOverlap], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([twoGenres.Id, oneGenre.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_RanksMembersBySharedPersonAlone()
+    {
+        // Shared cast/crew is a signal on its own: with no genre overlap, two
+        // shared persons outrank one, and a non-shared person grounds nothing.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", persons: ["Alice", "Bob"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var twoShared = Item(name: "Two", persons: ["Alice", "Bob"]);
+        var oneShared = Item(name: "One", persons: ["Bob"]);
+        var noneShared = Item(name: "None", persons: ["Carol"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, twoShared, oneShared, noneShared], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([twoShared.Id, oneShared.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_WeightsGenreOverlapAbovePersonOverlap()
+    {
+        // Scores pin the weights (genre = 3, person = 2): one genre + one
+        // person = 5 beats two persons = 4 beats one genre = 3.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], persons: ["Alice", "Bob"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var genreAndPerson = Item(name: "GP", genres: ["Drama"], persons: ["Alice"]);
+        var twoPersons = Item(name: "PP", persons: ["Alice", "Bob"]);
+        var oneGenre = Item(name: "OG", genres: ["Drama"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, genreAndPerson, twoPersons, oneGenre], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([genreAndPerson.Id, twoPersons.Id, oneGenre.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_MatchesGenresAndPersonsCaseInsensitively()
+    {
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["action"], persons: ["Jane Doe"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var candidate = Item(name: "Candidate", genres: ["Action"], persons: ["jane doe"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, candidate], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([candidate.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_BreaksMemberTiesByNameThenId()
+    {
+        // Equal scores fall to name (case-insensitive), then to id: the two
+        // "Same" candidates order by id.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var zebra = Item(name: "Zebra", genres: ["Drama"], id: Guid.Parse("55555555-5555-5555-5555-555555555555"));
+        var apple = Item(name: "Apple", genres: ["Drama"], id: Guid.Parse("66666666-6666-6666-6666-666666666666"));
+        var sameNameLow = Item(name: "Same", genres: ["Drama"], id: Guid.Parse("00000000-0000-0000-0000-000000000003"));
+        var sameNameHigh = Item(name: "Same", genres: ["Drama"], id: Guid.Parse("00000000-0000-0000-0000-000000000004"));
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, zebra, apple, sameNameHigh, sameNameLow], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([apple.Id, sameNameLow.Id, sameNameHigh.Id, zebra.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_CapsMembersAtMaxItemsPerCategory()
+    {
+        // The global per-playlist cap cuts the ranked members: the first three
+        // by rank survive, the rest are dropped.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var candidates = Enumerable.Range(0, 10)
+            .Select(i => Item(name: $"Candidate {i:D2}", genres: ["Drama"]))
+            .ToList();
+        var items = new List<ItemSnapshot> { seed };
+        items.AddRange(candidates);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan(items, states, maxItems: 3);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([candidates[0].Id, candidates[1].Id, candidates[2].Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_TreatsMaxItemsBelowOneAsOne()
+    {
+        // Same clamping policy as the Category Engine (MemberCap): a cap below
+        // one behaves as one.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var first = Item(name: "First", genres: ["Drama"]);
+        var second = Item(name: "Second", genres: ["Drama"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, first, second], states, maxItems: 0);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal([first.Id], plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_CapsMembersAtFiveHundred()
+    {
+        // The shared member cap, same rule as the Category Engine: a requested
+        // cap above 500 behaves as 500.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var candidates = Enumerable.Range(0, 501)
+            .Select(i => Item(name: $"Candidate {i:D3}", genres: ["Drama"]))
+            .ToList();
+        var items = new List<ItemSnapshot> { seed };
+        items.AddRange(candidates);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan(items, states, maxItems: 1000);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(500, plan.MemberIds.Count);
+        Assert.Equal(candidates[0].Id, plan.MemberIds[0]);
+        Assert.DoesNotContain(candidates[500].Id, plan.MemberIds);
+    }
+
+    [Fact]
+    public void Plan_NamesPlaylistsBecauseYouWatchedWithoutUsernamePrefix()
+    {
+        // The playlist name is "Because You Watched {Title}" — no username
+        // prefix: the playlist is already private to its owner.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Dark Matter", genres: ["Drama"], id: Guid.Parse("77777777-7777-7777-7777-777777777777"));
+        var match = Item(name: "Recommendation", genres: ["Drama"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-3))) };
+
+        var plans = Plan([seed, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Dark Matter", plan.SeedTitle);
+        Assert.Equal("Because You Watched Dark Matter", plan.PlaylistName);
+        Assert.DoesNotContain(userId.ToString(), plan.PlaylistName, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Plan_StripsProviderIdSuffixesFromSeedAndPlaylistNames()
+    {
+        // Jellyfin appends provider-metadata suffixes like "{tvdb-…}" to some
+        // item names; the Seed title and the playlist name present the clean
+        // title.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Title (2026) {tvdb-466439}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var match = Item(name: "Match", genres: ["Drama"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal("Title (2026)", plan.SeedTitle);
+        Assert.Equal("Because You Watched Title (2026)", plan.PlaylistName);
+    }
+
+    [Fact]
+    public void Plan_StripsTmdbAndImdbSuffixesAlongsideTvdb()
+    {
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var tmdbSeed = Item(name: "Arrival {tmdb-329865}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var imdbSeed = Item(name: "Shadow {imdb-tt0111161}", genres: ["Comedy"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var dramaMatch = Item(name: "Drama Match", genres: ["Drama"]);
+        var comedyMatch = Item(name: "Comedy Match", genres: ["Comedy"]);
+        var states = new[] { State(userId, (tmdbSeed.Id, Now.AddHours(-1)), (imdbSeed.Id, Now.AddHours(-2))) };
+
+        // Input order scrambled: equal result counts tie on recency.
+        var plans = Plan([imdbSeed, dramaMatch, tmdbSeed, comedyMatch], states);
+
+        Assert.Equal(["Arrival", "Shadow"], plans.Select(plan => plan.SeedTitle));
+        Assert.Equal(["Because You Watched Arrival", "Because You Watched Shadow"], plans.Select(plan => plan.PlaylistName));
+    }
+
+    [Fact]
+    public void Plan_LeavesNamesWithoutTrailingProviderIdSuffixesUnchanged()
+    {
+        // Stripping is anchored at the end of the name and limited to
+        // provider-ID markers: braced text elsewhere in the title is
+        // preserved verbatim.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var plain = Item(name: "Dark Matter", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var embedded = Item(name: "Se7en {brave} {tvdb-1}", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"]);
+        var states = new[] { State(userId, (plain.Id, Now.AddHours(-1)), (embedded.Id, Now.AddHours(-2))) };
+
+        var plans = Plan([embedded, plain, match], states);
+
+        Assert.Equal(["Dark Matter", "Se7en {brave}"], plans.Select(plan => plan.SeedTitle));
+    }
+
+    [Fact]
+    public void Plan_SkipsSeedsWhoseNameIsOnlyAProviderIdSuffix()
+    {
+        // A name that is nothing but the suffix cleans to empty, exactly like
+        // a nameless item: it cannot ground a playlist name.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var suffixOnly = Item(name: "{tvdb-466439}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var named = Item(name: "Named", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"]);
+        var states = new[] { State(userId, (suffixOnly.Id, Now.AddHours(-1)), (named.Id, Now.AddHours(-2))) };
+
+        var plans = Plan([suffixOnly, named, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(named.Id, plan.SeedId);
+    }
+
+    [Fact]
+    public void Plan_AllowsAnItemToAppearInMultiplePlaylistsForTheSameUser()
+    {
+        // Each playlist is planned independently: an item similar to several
+        // Seeds belongs to each of the user's Recommendation Playlists.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seedA = Item(name: "Seed A", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var seedB = Item(name: "Seed B", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var shared = Item(name: "Shared", genres: ["Drama"]);
+        var states = new[] { State(userId, (seedA.Id, Now.AddHours(-1)), (seedB.Id, Now.AddHours(-2))) };
+
+        var plans = Plan([seedB, shared, seedA], states);
+
+        Assert.Equal(2, plans.Count);
+        Assert.All(plans, plan => Assert.Contains(shared.Id, plan.MemberIds));
+        // Equal result counts tie on recency: the more recent Seed leads.
+        Assert.Equal(seedA.Id, plans[0].SeedId);
+        Assert.Equal(seedB.Id, plans[1].SeedId);
+    }
+
+    [Fact]
+    public void Plan_IsStableAcrossRepeatedRuns()
+    {
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var zebra = Item(name: "Zebra", genres: ["Drama"]);
+        var apple = Item(name: "Apple", genres: ["Drama"]);
+        var items = new List<ItemSnapshot> { seed, zebra, apple };
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var first = Plan(items, states);
+        var second = Plan(items, states);
+
+        // Compare content, not record identity: MemberIds are fresh lists each run.
+        static IEnumerable<string> Shape(IReadOnlyList<RecommendationPlaylistPlan> plans) =>
+            plans.Select(plan => $"{plan.UserId}|{plan.SeedId}|{plan.SeedTitle}|{plan.PlaylistName}|{string.Join(",", plan.MemberIds)}");
+
+        Assert.Equal(Shape(first), Shape(second));
+    }
+
+    [Fact]
+    public void Plan_ProcessesUsersInUserIdOrder()
+    {
+        // Users are processed in user-id order whatever order the states
+        // arrive in: the plan list groups by user, ascending by user id.
+        var userLow = Guid.Parse("00000000-0000-0000-0000-000000000001");
+        var userHigh = Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff");
+        var seedLow = Item(name: "Seed Low", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var seedHigh = Item(name: "Seed High", genres: ["Comedy"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var matchLow = Item(name: "Match Low", genres: ["Drama"]);
+        var matchHigh = Item(name: "Match High", genres: ["Comedy"]);
+        var states = new[]
+        {
+            // Deliberately reversed: the higher user id arrives first.
+            State(userHigh, (seedHigh.Id, Now.AddHours(-1))),
+            State(userLow, (seedLow.Id, Now.AddHours(-2))),
+        };
+
+        var plans = Plan([seedHigh, matchHigh, seedLow, matchLow], states);
+
+        Assert.Equal([userLow, userHigh], plans.Select(plan => plan.UserId));
+        Assert.Equal(seedLow.Id, plans[0].SeedId);
+        Assert.Equal(seedHigh.Id, plans[1].SeedId);
     }
 
     /// <summary>
