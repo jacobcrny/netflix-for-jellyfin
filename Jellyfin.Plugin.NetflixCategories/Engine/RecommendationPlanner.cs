@@ -151,7 +151,8 @@ public static class RecommendationPlanner
                 MinimumCommunityRating);
         }
 
-        var seeds = SelectSeeds(state, items, userWatchedIds, pool, settings, now, ratingBarWaived);
+        var context = new UserPlanningContext(state, items, userWatchedIds, pool, ratingBarWaived);
+        var seeds = SelectSeeds(context, settings, now);
 
         return seeds
             .Select(seed => new RecommendationPlaylistPlan(
@@ -162,6 +163,26 @@ public static class RecommendationPlanner
                 RankMembers(seed.QualifyingResults, cap).Select(item => item.Id).ToList()))
             .ToList();
     }
+
+    /// <summary>
+    /// One user's planning state for the run: the user's User-Watched state,
+    /// the cleaned item snapshots, the ids the user has User-Watched, the
+    /// unwatched pool that recommended members are drawn from, and whether
+    /// the rating bar is waived for this user. Bundles the per-user state the
+    /// seed sweep reads so the sweep takes this context instead of five loose
+    /// per-user parameters.
+    /// </summary>
+    /// <param name="State">The user's User-Watched state.</param>
+    /// <param name="Items">The cleaned candidate item snapshots — the whole library view.</param>
+    /// <param name="UserWatchedIds">The ids of the items this user has User-Watched.</param>
+    /// <param name="Pool">The unwatched pool: the items this user has not User-Watched.</param>
+    /// <param name="RatingBarWaived">Whether the rating bar is waived for this user's run.</param>
+    private sealed record UserPlanningContext(
+        UserWatchedState State,
+        List<ItemSnapshot> Items,
+        HashSet<Guid> UserWatchedIds,
+        List<ItemSnapshot> Pool,
+        bool RatingBarWaived);
 
     /// <summary>
     /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
@@ -187,41 +208,37 @@ public static class RecommendationPlanner
     /// best-ranked eligible items within the lookback window (inclusive at the
     /// window's edge). Eligible Seeds are the items the user has User-Watched
     /// with a last-played timestamp for that user (from
-    /// <paramref name="state"/>) inside the window. Ranking is by quality: a
-    /// Seed's Qualifying Result count — the pool items its similarity would
-    /// ground and that clear the rating bar (waived for the user when
-    /// <paramref name="ratingBarWaived"/>) — descending, with last-played
-    /// recency, name (case-insensitive), and id as deterministic tie-breaks.
-    /// Seeds are also deduplicated by name (case-insensitive), keeping the
-    /// best-ranked version: the playlist name is derived from the Seed's name,
-    /// so two Seeds sharing a name would otherwise plan the same playlist
-    /// twice. A Seed that grounds no Qualifying Result is dropped — a
+    /// <paramref name="context"/>'s state) inside the window. Ranking is by
+    /// quality: a Seed's Qualifying Result count — the pool items its
+    /// similarity would ground and that clear the rating bar (waived for the
+    /// user when <paramref name="context"/> waives it) — descending, with
+    /// last-played recency, name (case-insensitive), and id as deterministic
+    /// tie-breaks. Seeds are also deduplicated by name (case-insensitive),
+    /// keeping the best-ranked version: the playlist name is derived from the
+    /// Seed's name, so two Seeds sharing a name would otherwise plan the same
+    /// playlist twice. A Seed that grounds no Qualifying Result is dropped — a
     /// Recommendation Playlist must be grounded in its Seed, so an ungrounded
     /// Seed would plan an empty playlist.
     /// </summary>
     private static List<(ItemSnapshot Seed, List<ScoredCandidate> QualifyingResults)> SelectSeeds(
-        UserWatchedState state,
-        List<ItemSnapshot> items,
-        HashSet<Guid> userWatchedIds,
-        List<ItemSnapshot> pool,
+        UserPlanningContext context,
         RecommendationSettings settings,
-        DateTime now,
-        bool ratingBarWaived)
+        DateTime now)
     {
         var seedCount = Math.Clamp(settings.SeedCount, 1, ConfigurationDefaults.MaxSeedCount);
         var lookbackStart = now.AddDays(-Math.Max(settings.LookbackDays, 1));
 
-        return items
-            .Where(item => userWatchedIds.Contains(item.Id)
-                && state.LastPlayedById.TryGetValue(item.Id, out var lastPlayed)
+        return context.Items
+            .Where(item => context.UserWatchedIds.Contains(item.Id)
+                && context.State.LastPlayedById.TryGetValue(item.Id, out var lastPlayed)
                 && lastPlayed >= lookbackStart
                 && !string.IsNullOrWhiteSpace(item.Name))
             .Select(item => (
                 Seed: item,
-                QualifyingResults: QualifyingResults(item, pool, ratingBarWaived)))
+                QualifyingResults: QualifyingResults(item, context.Pool, context.RatingBarWaived)))
             .Where(scored => scored.QualifyingResults.Count > 0)
             .OrderByDescending(scored => scored.QualifyingResults.Count)
-            .ThenByDescending(scored => state.LastPlayedById[scored.Seed.Id])
+            .ThenByDescending(scored => context.State.LastPlayedById[scored.Seed.Id])
             .ThenBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(scored => scored.Seed.Id)
             .DistinctBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
