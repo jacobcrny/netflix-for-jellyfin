@@ -8,8 +8,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// item snapshots + per-user <see cref="UserWatchedState"/> + settings in,
 /// <see cref="RecommendationPlaylistPlan"/>s out. Covers per-user pools and
 /// rating-bar waivers, Seed selection and ranking, name dedup, deterministic
-/// ordering, provider-ID suffix stripping, and the global toggle. No Jellyfin
-/// types or mocks are involved.
+/// ordering, provider-ID suffix stripping, Nameless Item skipping, and the
+/// global toggle. No Jellyfin types or mocks are involved.
 /// </summary>
 public class RecommendationPlannerTests
 {
@@ -307,8 +307,9 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_StaysQuietWhenNoUsersWaiveTheRatingBar()
     {
-        // The waiver is the planner's only logging event: with the bar active
-        // for every user, the run is silent.
+        // Neither logging event fires on a healthy run: the bar is active
+        // for every user, and no Nameless Items were skipped — the run is
+        // silent.
         var logger = new RecordingLogger();
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seed = Item(name: "Seed", genres: ["Drama"]);
@@ -748,6 +749,120 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal(named.Id, plan.SeedId);
+    }
+
+    [Fact]
+    public void Plan_SkipsNamelessItemsWithNullNames()
+    {
+        // A Nameless Item — null name — is skipped on the planner's input
+        // path: the run completes, and the item appears in no plan, neither
+        // as a Seed nor as a member, even though it would otherwise qualify
+        // (shared genre, rating above the bar).
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var nameless = Item(name: null!, genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"], communityRating: 8.0f);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, nameless, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(seed.Id, plan.SeedId);
+        Assert.Equal([match.Id], plan.MemberIds);
+        Assert.DoesNotContain(nameless.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(nameless.Id, plans.Select(candidate => candidate.SeedId));
+    }
+
+    [Fact]
+    public void Plan_SkipsNamelessItemsWithWhitespaceOnlyNames()
+    {
+        // A Nameless Item with a whitespace-only name is skipped the same
+        // way as a null name: it can never be a Seed, a member, or a
+        // Qualifying Result — the run plans only the healthy items.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var nameless = Item(name: "   ", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"], communityRating: 8.0f);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, nameless, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(seed.Id, plan.SeedId);
+        Assert.Equal([match.Id], plan.MemberIds);
+        Assert.DoesNotContain(nameless.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(nameless.Id, plans.Select(candidate => candidate.SeedId));
+    }
+
+    [Fact]
+    public void Plan_SkipsNamelessItemsWhoseNameIsOnlyAProviderIdSuffix()
+    {
+        // A name that is nothing but a provider-ID suffix cleans to empty —
+        // a Nameless Item like the other two flavours: skipped on the input
+        // path, so no playlist is ever titled or membered by a bare
+        // metadata marker.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var nameless = Item(name: "{tmdb-123}", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var match = Item(name: "Match", genres: ["Drama"], communityRating: 8.0f);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1))) };
+
+        var plans = Plan([seed, nameless, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(seed.Id, plan.SeedId);
+        Assert.Equal([match.Id], plan.MemberIds);
+        Assert.DoesNotContain(nameless.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(nameless.Id, plans.Select(candidate => candidate.SeedId));
+    }
+
+    [Fact]
+    public void Plan_PlansOnlyTheNormallyNamedItemsOfAMixedBatch()
+    {
+        // A mixed batch of all three Nameless Item flavours beside healthy
+        // items: only the normally-named items are planned, exactly as they
+        // would be without the corrupted items — no behaviour change for
+        // the healthy path. The whitespace-named item is also User-Watched
+        // inside the window: it is skipped as a Seed candidate too.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var match = Item(name: "Match", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("33333333-3333-3333-3333-333333333333"));
+        var nullNamed = Item(name: null!, genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("44444444-4444-4444-4444-444444444444"));
+        var whitespaceNamed = Item(name: "   ", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("55555555-5555-5555-5555-555555555555"));
+        var suffixOnly = Item(name: "{tmdb-123}", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("66666666-6666-6666-6666-666666666666"));
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-1)), (whitespaceNamed.Id, Now.AddHours(-2))) };
+
+        var plans = Plan([seed, nullNamed, whitespaceNamed, suffixOnly, match], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(seed.Id, plan.SeedId);
+        Assert.Equal([match.Id], plan.MemberIds);
+        Assert.DoesNotContain(nullNamed.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(whitespaceNamed.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(suffixOnly.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(whitespaceNamed.Id, plans.Select(candidate => candidate.SeedId));
+    }
+
+    [Fact]
+    public void Plan_ProducesNoPlanForANamelessSeed()
+    {
+        // A Nameless Item User-Watched inside the lookback window cannot
+        // ground a playlist: no plan for it, while the healthy Seed beside
+        // it is still planned — the blank-name guard on Seed selection is
+        // reachable through the planner's public entry.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var namelessSeed = Item(name: null!, genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
+        var namedSeed = Item(name: "Named", genres: ["Comedy"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
+        var dramaMatch = Item(name: "Drama Match", genres: ["Drama"], communityRating: 8.0f);
+        var comedyMatch = Item(name: "Comedy Match", genres: ["Comedy"], communityRating: 8.0f);
+        var states = new[] { State(userId, (namelessSeed.Id, Now.AddHours(-1)), (namedSeed.Id, Now.AddHours(-2))) };
+
+        var plans = Plan([namelessSeed, namedSeed, dramaMatch, comedyMatch], states);
+
+        var plan = Assert.Single(plans);
+        Assert.Equal(namedSeed.Id, plan.SeedId);
+        Assert.DoesNotContain(namelessSeed.Id, plans.SelectMany(candidate => candidate.MemberIds));
+        Assert.DoesNotContain(namelessSeed.Id, plans.Select(candidate => candidate.SeedId));
     }
 
     [Fact]
