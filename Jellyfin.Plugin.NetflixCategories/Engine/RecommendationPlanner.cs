@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
@@ -24,6 +25,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// The rating bar is decided once per run and applies library-wide: when no
 /// unwatched item in the library reaches 7.0, the rating requirement is waived
 /// for the run and similarity alone decides Qualifying Results and membership.
+/// The waiver is the planner's one logging event, recorded at Information
+/// level on the optional <see cref="ILogger"/>.
 /// </para>
 /// <para>
 /// Ordering is deterministic so repeated runs are stable: members are ranked by
@@ -60,12 +63,14 @@ public static class RecommendationPlanner
     /// <param name="settings">The Recommendation Collections settings; a disabled setting yields an empty plan.</param>
     /// <param name="maxItemsPerCategory">The global per-collection cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
+    /// <param name="logger">Optional logger: the run records the library-wide rating-bar waiver at Information level when the valve fires. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
     /// <returns>One plan per Seed, best-ranked Seed first, each with its collection name and ranked member ids.</returns>
     public static IReadOnlyList<RecommendationCollectionPlan> Plan(
         IEnumerable<ItemSnapshot> items,
         RecommendationSettings settings,
         int maxItemsPerCategory,
-        DateTime now)
+        DateTime now,
+        ILogger? logger = null)
     {
         if (!settings.Enabled)
         {
@@ -94,8 +99,15 @@ public static class RecommendationPlanner
 
         // The rating bar is decided once per run and applies library-wide:
         // waived when no unwatched item in the library reaches it — then
-        // similarity alone decides Qualifying Results and membership.
+        // similarity alone decides Qualifying Results and membership. The
+        // waiver is the planner's one logging event.
         var ratingBarWaived = !snapshot.Any(item => !item.Watched && item.CommunityRating >= MinimumCommunityRating);
+        if (ratingBarWaived)
+        {
+            logger?.LogInformation(
+                "No unwatched item in the library reaches community rating {MinimumCommunityRating}: the rating bar is waived for this run and similarity alone decides Qualifying Results.",
+                MinimumCommunityRating);
+        }
 
         var seeds = SelectSeeds(snapshot, settings, now, ratingBarWaived);
         var seedIds = seeds.Select(seed => seed.Id).ToHashSet();

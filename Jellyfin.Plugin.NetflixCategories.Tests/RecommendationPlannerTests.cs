@@ -1,13 +1,16 @@
 using Jellyfin.Plugin.NetflixCategories.Engine;
+using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.NetflixCategories.Tests;
 
 /// <summary>
 /// External-behaviour tests for the Recommendation Collections planner: snapshots
-/// + settings in, plans out. Covers Seed selection (recency ordering, lookback
-/// window, N cap), similarity ranking (genre-only, person-only, combined,
-/// tie-breaks), exclusions (Watched items, all Seeds), the member cap, and the
-/// global toggle. No Jellyfin types or mocks are involved.
+/// + settings in, plans out. Covers Seed selection (quality ranking, lookback
+/// window, N cap), the Qualifying Result rating bar and its library-wide valve
+/// (including its Information-level waiver log), similarity ranking (genre-only,
+/// person-only, combined, tie-breaks), exclusions (Watched items, all Seeds),
+/// the member cap, and the global toggle. No Jellyfin types or mocks are
+/// involved.
 /// </summary>
 public class RecommendationPlannerTests
 {
@@ -302,6 +305,35 @@ public class RecommendationPlannerTests
         var plans = Plan([seed, sixPointNine, unrelated]);
 
         Assert.Empty(plans);
+    }
+
+    [Fact]
+    public void Plan_LogsAtInformationWhenTheRatingBarIsWaived()
+    {
+        // The valve is operator-visible: when no unwatched item in the library
+        // reaches 7.0, the run waives the rating requirement library-wide and
+        // records that at Information level.
+        var logger = new RecordingLogger();
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var unrated = Item(name: "Unrated", genres: ["Drama"]);
+
+        RecommendationPlanner.Plan([seed, unrated], Settings(), 500, Now, logger);
+
+        Assert.Contains(logger.Entries, entry => entry.Level == LogLevel.Information);
+    }
+
+    [Fact]
+    public void Plan_StaysQuietWhenTheRatingBarIsActive()
+    {
+        // The waiver is the planner's only logging event: with the bar active,
+        // the run is silent.
+        var logger = new RecordingLogger();
+        var seed = Item(name: "Seed", genres: ["Drama"], watched: true, lastPlayed: Now.AddHours(-1));
+        var match = Item(name: "Match", genres: ["Drama"], communityRating: 8.0f);
+
+        RecommendationPlanner.Plan([seed, match], Settings(), 500, Now, logger);
+
+        Assert.Empty(logger.Entries);
     }
 
     [Fact]
@@ -616,5 +648,22 @@ public class RecommendationPlannerTests
             plans.Select(plan => $"{plan.SeedId}|{plan.SeedTitle}|{plan.CollectionName}|{string.Join(",", plan.MemberIds)}");
 
         Assert.Equal(Shape(first), Shape(second));
+    }
+
+    /// <summary>
+    /// Minimal recording <see cref="ILogger"/> for the planner's one logging
+    /// event: captures the level and the formatted message, nothing else.
+    /// </summary>
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
     }
 }
