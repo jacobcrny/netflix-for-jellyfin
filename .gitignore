@@ -9,3 +9,4 @@ tools/.picked.json
 tools/.candidates/
 __pycache__/
 *.pyc
+.scratch/
