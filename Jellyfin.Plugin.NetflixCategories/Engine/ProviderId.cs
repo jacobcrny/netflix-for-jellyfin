@@ -19,8 +19,9 @@ public enum ProviderKind
 /// A typed provider-id: the provider-token/id pair Jellyfin embeds in item
 /// names as a "{provider-id}" marker (e.g. "{tvdb-466439}"), normalized to its
 /// wire format — lower-cased provider, trimmed id, e.g. "tvdb-466439" — and
-/// typed here once. The <see cref="RecommendationPlanner"/> produces one per
-/// Seed; the poster clients and the <see cref="ProvenanceRegistry"/> consume it.
+/// typed here once. The poster clients and the <see cref="ProvenanceRegistry"/>
+/// consume it; Recommendation Playlist plans deliberately carry none —
+/// playlists have no poster chain.
 /// </summary>
 /// <param name="Kind">The external provider the id belongs to.</param>
 /// <param name="Id">The provider's own identifier, verbatim (e.g. "466439", "tt0111161").</param>
