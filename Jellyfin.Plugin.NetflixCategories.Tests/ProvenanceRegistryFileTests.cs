@@ -33,7 +33,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var seedId = Guid.NewGuid();
         return ProvenanceRegistry.Empty
             .With(categoryCollectionId, new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"))
-            .With(seedCollectionId, new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439")));
+            .With(seedCollectionId, new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId));
     }
 
     [Fact]
@@ -60,7 +60,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
         var registry = SampleRegistry()
-            .WithPlaylist(new PlaylistKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId));
+            .WithPlaylist(new PlaylistKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
 
@@ -69,7 +69,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Equal(registry.Entries.Count, loaded.Entries.Count);
         Assert.Equal(registry.Playlists.Count, loaded.Playlists.Count);
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             loaded.Playlists[new PlaylistKey(userId, seedId)]);
     }
 
@@ -84,14 +84,14 @@ public class ProvenanceRegistryFileTests : IDisposable
         var playlistId = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty.WithPlaylist(
             new PlaylistKey(userId, seedId),
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId, playlistId));
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId, playlistId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
 
         var loaded = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId, playlistId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId, playlistId),
             loaded.Playlists[new PlaylistKey(userId, seedId)]);
     }
 
@@ -116,7 +116,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             registry.Playlists[new PlaylistKey(userId, seedId)]);
         Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
     }
@@ -124,9 +124,8 @@ public class ProvenanceRegistryFileTests : IDisposable
     [Fact]
     public void Load_UnparseableArtifactIdLoadsTheEntryWithNullArtifactId()
     {
-        // An artifact-id hint that no longer parses degrades to null, the same
-        // way a corrupt provider id does: the entry's (user, seed) ownership
-        // survives.
+        // An artifact-id hint that no longer parses degrades to null: the
+        // entry's (user, seed) ownership survives.
         Directory.CreateDirectory(_directory);
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
@@ -142,7 +141,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             registry.Playlists[new PlaylistKey(userId, seedId)]);
         Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
     }
@@ -178,11 +177,12 @@ public class ProvenanceRegistryFileTests : IDisposable
     }
 
     [Fact]
-    public void Load_OldFileWithoutProviderIdLoadsTheEntryWithNullProviderId()
+    public void Load_LegacyFileCarryingAProviderIdStillLoadsTheEntry()
     {
         // Backward compatibility: registry files written before the provider-id
-        // field existed load unchanged — the field simply reads as null, and the
-        // entry stays valid.
+        // field was removed still carry it. The field no longer maps to the
+        // registry, and the loader ignores the unmapped member — the entry's
+        // ownership survives.
         Directory.CreateDirectory(_directory);
         var collectionId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
@@ -190,7 +190,7 @@ public class ProvenanceRegistryFileTests : IDisposable
             {
               "version": 1,
               "collections": {
-                "{{collectionId}}": { "source": "Seed", "name": "Severance", "seedId": "{{seedId}}" }
+                "{{collectionId}}": { "source": "Seed", "name": "Severance", "seedId": "{{seedId}}", "providerId": "tvdb-466439" }
               }
             }
             """);
@@ -198,30 +198,6 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
-        Assert.Null(registry.Entries[collectionId].ProviderId);
-    }
-
-    [Fact]
-    public void Load_UnparseableProviderIdLoadsTheEntryWithNullProviderId()
-    {
-        // A provider id that no longer matches the wire format degrades to
-        // null: the entry's ownership survives a corrupt poster hint.
-        Directory.CreateDirectory(_directory);
-        var collectionId = Guid.NewGuid();
-        var seedId = Guid.NewGuid();
-        File.WriteAllText(FilePath(), $$"""
-            {
-              "version": 1,
-              "collections": {
-                "{{collectionId}}": { "source": "Seed", "name": "Severance", "seedId": "{{seedId}}", "providerId": "rotten-1" }
-              }
-            }
-            """);
-
-        var registry = ProvenanceRegistryFile.Load(FilePath());
-
-        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
-        Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
     [Fact]
@@ -281,7 +257,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         Assert.Equal(1, registry.Playlists.Count);
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             registry.Playlists[new PlaylistKey(userId, seedId)]);
         Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"), registry.Entries[collectionId]);
     }
@@ -309,7 +285,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.False(registry.IsEmpty);
         Assert.Empty(registry.Entries);
         Assert.Equal(
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             registry.Playlists[new PlaylistKey(userId, seedId)]);
     }
 
@@ -320,7 +296,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         // files written before and after the change interoperate.
         var registry = ProvenanceRegistry.Empty.WithPlaylist(
             new PlaylistKey(Guid.NewGuid(), Guid.NewGuid()),
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), null, Guid.NewGuid()));
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), Guid.NewGuid()));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
 
@@ -373,6 +349,5 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Contains("\"collections\"", text);
         Assert.Contains("Horror", text);
         Assert.Contains("Severance", text);
-        Assert.Contains("tvdb-466439", text);
     }
 }

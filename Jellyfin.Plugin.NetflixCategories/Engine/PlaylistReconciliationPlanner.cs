@@ -146,5 +146,5 @@ public static class PlaylistReconciliationPlanner
             playlistPlan.SeedId,
             playlistPlan.PlaylistName,
             playlistPlan.MemberIds,
-            new ProvenanceSource(ProvenanceSourceKind.Seed, playlistPlan.SeedTitle, playlistPlan.SeedId, null, playlistPlan.UserId));
+            new ProvenanceSource(ProvenanceSourceKind.Seed, playlistPlan.SeedTitle, playlistPlan.SeedId, playlistPlan.UserId));
 }

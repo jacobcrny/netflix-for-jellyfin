@@ -33,7 +33,7 @@ public class PlaylistReconciliationPlannerTests
     private static ProvenanceRegistry RegistryWithPlaylist(Guid userId, Guid seedId, string seedTitle, Guid? playlistId) =>
         ProvenanceRegistry.Empty.WithPlaylist(
             new PlaylistKey(userId, seedId),
-            new ProvenanceSource(ProvenanceSourceKind.Seed, seedTitle, seedId, null, userId, playlistId));
+            new ProvenanceSource(ProvenanceSourceKind.Seed, seedTitle, seedId, userId, playlistId));
 
     // ---- Create ----
 
@@ -361,9 +361,9 @@ public class PlaylistReconciliationPlannerTests
         var siloPlan = PlaylistPlan(userId, Guid.NewGuid(), "Silo", memberIds: members);
         var falloutSeed = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty
-            .WithPlaylist(new PlaylistKey(userId, severancePlan.SeedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severancePlan.SeedId, null, userId, Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(userId, siloPlan.SeedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloPlan.SeedId, null, userId, Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(userId, falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, null, userId, Guid.NewGuid()));
+            .WithPlaylist(new PlaylistKey(userId, severancePlan.SeedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severancePlan.SeedId, userId, Guid.NewGuid()))
+            .WithPlaylist(new PlaylistKey(userId, siloPlan.SeedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloPlan.SeedId, userId, Guid.NewGuid()))
+            .WithPlaylist(new PlaylistKey(userId, falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, userId, Guid.NewGuid()));
         var snapshots = new[]
         {
             Owned(registry.Playlists[new PlaylistKey(userId, severancePlan.SeedId)].PlaylistId!.Value, "Because You Watched Severance", members, userId, severancePlan.SeedId),
@@ -408,9 +408,9 @@ public class PlaylistReconciliationPlannerTests
         var users = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }.OrderBy(user => user).ToArray();
         var plan = PlaylistPlan(users[0], Guid.NewGuid(), "Severance");
         var registry = ProvenanceRegistry.Empty
-            .WithPlaylist(new PlaylistKey(users[2], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", Guid.NewGuid(), null, users[2]))
-            .WithPlaylist(new PlaylistKey(users[0], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), null, users[0], Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(users[1], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", Guid.NewGuid(), null, users[1]));
+            .WithPlaylist(new PlaylistKey(users[2], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", Guid.NewGuid(), users[2]))
+            .WithPlaylist(new PlaylistKey(users[0], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), users[0], Guid.NewGuid()))
+            .WithPlaylist(new PlaylistKey(users[1], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", Guid.NewGuid(), users[1]));
 
         var actions = PlaylistReconciliationPlanner.Plan(registry, [plan], []);
 

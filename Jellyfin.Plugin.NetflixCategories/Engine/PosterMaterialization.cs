@@ -15,10 +15,8 @@ public sealed record PosterMaterializationPlan(bool WriteFile, bool RepointPrima
 /// The one idempotent poster-materialization discipline, as pure decisions:
 /// write to disk only when the bytes differ, and re-point the collection's
 /// Primary image only when the file changed or the image does not already
-/// reference it. Category tiles and Recommendation Collection posters (a
-/// Seed's own poster, then TMDB, then Fanart.tv, then the default tile) all
-/// route through these decisions; the adapter performs the file writes and
-/// the Jellyfin calls. Pure — no Jellyfin types.
+/// reference it. Category tiles route through these decisions; the adapter
+/// performs the file writes and the Jellyfin calls. Pure — no Jellyfin types.
 /// </summary>
 public static class PosterMaterialization
 {
