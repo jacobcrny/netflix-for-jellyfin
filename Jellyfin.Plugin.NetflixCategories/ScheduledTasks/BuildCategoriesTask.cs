@@ -24,10 +24,13 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// Recommendation Playlists. Thin adapter: queries the library, maps items to
 /// engine snapshots, delegates selection to the <see cref="CategoryEngine"/>,
 /// the <see cref="RecommendationPlanner"/>, and the
-/// <see cref="PlaylistReconciliationPlanner"/>, and applies the planners'
-/// lifecycle plans through the Jellyfin APIs. The plans carry the lifecycle
-/// decisions — sync, freeze, and the playlist reconciliation outcomes — so the
-/// adapter executes them and decides nothing.
+/// <see cref="PlaylistReconciliationPlanner"/>, runs the legacy migration
+/// (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>: registered
+/// Seed-sourced household Recommendation Collections are deleted and their
+/// registry entries dropped), and applies the planners' lifecycle plans
+/// through the Jellyfin APIs. The plans carry the lifecycle decisions — sync,
+/// freeze, the playlist reconciliation outcomes, and the migration deletions —
+/// so the adapter executes them and decides nothing.
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
@@ -174,10 +177,27 @@ public class BuildCategoriesTask : IScheduledTask
             .ToList();
         var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots);
 
-        // One progress accounting across both phases: every applied action —
-        // collection or playlist — advances the run by one step.
-        var totalSteps = plan.Count + playlistActions.Count;
+        // Legacy migration (ticket #40, ADR 0002): planned against the same
+        // pre-application registry as the plans above, so the migration's
+        // removals can never reopen this run's first-run window — a registry
+        // left holding only Seed entries would otherwise look empty to the
+        // planner. Runs every run, ungated by version and by the
+        // orphan-cleanup toggle; idempotent.
+        var legacyDeletions = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        // One progress accounting across all phases: every applied action —
+        // migration deletion, collection, or playlist — advances the run by
+        // one step.
+        var totalSteps = plan.Count + legacyDeletions.Count + playlistActions.Count;
         var completedSteps = 0;
+        foreach (var deletion in legacyDeletions)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            registry = ApplyLegacyDeletion(deletion, context, registry);
+            progress.Report(++completedSteps / (double)totalSteps * 100D);
+        }
+
         for (var index = 0; index < plan.Count; index++)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -394,6 +414,37 @@ public class BuildCategoriesTask : IScheduledTask
         }
 
         return registry.Without(collectionId);
+    }
+
+    /// <summary>
+    /// Applies one legacy-migration deletion (ticket #40) and returns the
+    /// updated registry: deletes the registered household Recommendation
+    /// Collection — ungated, unlike Orphaned Collection cleanup, which the
+    /// EnableOrphanCleanup toggle gates (ADR 0002: the migration replaces the
+    /// household artifacts, it is not cleanup) — and drops its registry entry.
+    /// The plan carries the migration decision; this adapter executes it and
+    /// re-derives nothing.
+    /// </summary>
+    private ProvenanceRegistry ApplyLegacyDeletion(
+        LegacyCollectionDeletion deletion,
+        BuildContext context,
+        ProvenanceRegistry registry)
+    {
+        // Re-verify the collection still exists before deleting: it may have
+        // been hand-deleted since the run's library snapshot. Either way the
+        // registry entry is dropped — a migration for a collection that is
+        // already gone simply removes the stale entry.
+        if (context.BoxesetsById.TryGetValue(deletion.CollectionId, out var collection))
+        {
+            _libraryManager.DeleteItem(collection, new DeleteOptions());
+            _logger.LogInformation("Deleted legacy household Recommendation Collection {CollectionName} ({CollectionId}): replaced by per-user Recommendation Playlists", collection.Name, deletion.CollectionId);
+        }
+        else
+        {
+            _logger.LogInformation("Legacy household Recommendation Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry", deletion.Source.CollectionName, deletion.CollectionId);
+        }
+
+        return registry.Without(deletion.CollectionId);
     }
 
     /// <summary>

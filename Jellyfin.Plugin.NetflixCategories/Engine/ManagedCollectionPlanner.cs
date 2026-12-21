@@ -6,8 +6,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// assigns every managed collection one of five outcomes —
 /// <see cref="ManagedCollectionOutcome.Keep"/>, <see cref="ManagedCollectionOutcome.Delete"/>,
 /// <see cref="ManagedCollectionOutcome.RenameAdopt"/>, <see cref="ManagedCollectionOutcome.Adopt"/>,
-/// or <see cref="ManagedCollectionOutcome.Create"/>. Its signatures contain no
-/// Jellyfin types.
+/// or <see cref="ManagedCollectionOutcome.Create"/>. It also plans the legacy
+/// migration (<see cref="PlanLegacyMigration"/>): the Seed-sourced household
+/// Recommendation Collections the registry still owns. Its signatures contain
+/// no Jellyfin types.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -43,9 +45,10 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// The planner is Categories-only (ticket #39): Recommendation Collections moved
 /// to per-user Recommendation Playlists, planned and reconciled by
 /// <see cref="RecommendationPlanner"/> and <see cref="PlaylistReconciliationPlanner"/>.
-/// Registered Seed-sourced collections — legacy household artifacts — get no plan
-/// of any kind: no Keep, no Delete, no Create. They stay untouched on disk until
-/// the migration (ticket #40) removes them.
+/// Registered Seed-sourced collections — legacy household artifacts — get no
+/// lifecycle plan of any kind: no Keep, no Delete, no Create.
+/// <see cref="PlanLegacyMigration"/> plans their removal (ticket #40), and the
+/// adapter applies it.
 /// </para>
 /// </remarks>
 public static class ManagedCollectionPlanner
@@ -147,8 +150,8 @@ public static class ManagedCollectionPlanner
         // Phase 2: registered Category Collections whose Category no longer exists
         // in configuration are Orphaned Collections. A Disabled Category still
         // exists, so its collection is never a cleanup candidate. Registered
-        // Seed-sourced collections are never planned: they stay untouched until
-        // the migration (ticket #40) removes them.
+        // Seed-sourced collections are never planned here:
+        // PlanLegacyMigration plans their removal instead.
         foreach (var (collectionId, source) in registry.Entries)
         {
             if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Category)
@@ -163,6 +166,32 @@ public static class ManagedCollectionPlanner
         }
 
         return plans;
+    }
+
+    /// <summary>
+    /// Plans the legacy migration (ticket #40, ADR 0002): the Seed-sourced
+    /// household Recommendation Collections the run deletes. The registry is
+    /// the sole ownership proof — every <see cref="ProvenanceRegistry.Entries"/>
+    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source is a legacy
+    /// household Recommendation Collection (Recommendation Playlist entries
+    /// live in <see cref="ProvenanceRegistry.Playlists"/> and carry their
+    /// owner's id, so they are never migration targets), and unregistered
+    /// collections are hand-made: never targeted, whatever their name. An
+    /// empty registry — which is also what a missing or corrupt state file
+    /// loads as — plans zero deletions: a lost registry leaves old household
+    /// collections untouched forever. The migration runs every run, ungated
+    /// by version and by the orphan-cleanup toggle, and is idempotent: once
+    /// the deletions are applied, re-planning plans nothing.
+    /// </summary>
+    /// <param name="registry">The provenance registry; only its collection entries are migration targets.</param>
+    /// <returns>One deletion per registered Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
+    public static IReadOnlyList<LegacyCollectionDeletion> PlanLegacyMigration(ProvenanceRegistry registry)
+    {
+        return registry.Entries
+            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed)
+            .OrderBy(entry => entry.Key)
+            .Select(entry => new LegacyCollectionDeletion(entry.Key, entry.Value))
+            .ToList();
     }
 
     /// <summary>

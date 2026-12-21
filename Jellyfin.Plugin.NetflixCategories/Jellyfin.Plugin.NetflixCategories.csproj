@@ -10,8 +10,8 @@
          through an adapter switch (see BuildCategoriesTask.ApplyPlanAsync). -->
     <WarningsAsErrors>CS8509</WarningsAsErrors>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>2.0.0.0</Version>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <Version>3.0.0.0</Version>
+    <AssemblyVersion>3.0.0.0</AssemblyVersion>
   </PropertyGroup>
 
   <ItemGroup>
