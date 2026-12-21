@@ -1,6 +1,6 @@
 # Netflix Categories
 
-A Jellyfin plugin that turns rule-based **Categories** into synchronized, Netflix-style **Managed Collections** in a Jellyfin library.
+A Jellyfin plugin that turns rule-based **Categories** into synchronized, Netflix-style **Managed Collections** in a Jellyfin library, and grounds private per-user **Recommendation Playlists** in each user's **User-Watched** history.
 
 ## Language
 
@@ -13,11 +13,11 @@ A library item that satisfies every rule of a **Category** at build time.
 _Avoid_: qualifying item, hit
 
 **Managed Collection**:
-A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, and images it, and treats its membership as derived from a **Category** or a **Seed**, not hand-curated. Ownership is recorded in the **Provenance Registry**; a collection that is not registered is hand-made and is never adopted, renamed, or touched.
+A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, and images it, and treats its membership as derived from a **Category**, not hand-curated. Ownership is recorded in the **Provenance Registry**; a collection that is not registered is hand-made and is never adopted, renamed, or touched.
 _Avoid_: playlist, user collection
 
 **Provenance Registry**:
-A JSON state file mapping each **Managed Collection**'s id to its **Category** or **Seed** source — the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
+A JSON state file mapping each plugin-owned artifact's id — a **Managed Collection** or a **Recommendation Playlist** — to the source it derives from: the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
 _Avoid_: manifest, index, ownership table
 
 **Sync**:
@@ -25,27 +25,31 @@ Aligning a **Managed Collection**'s membership with its **Category**'s current *
 _Avoid_: update, refresh
 
 **Stale Item**:
-An item inside a **Managed Collection** that is no longer a **Match** for its **Category**. Distinct from an **Orphaned Collection**, a whole collection whose **Category** was removed from configuration or whose **Seed** is no longer selected.
+An item inside a **Managed Collection** that is no longer a **Match** for its **Category**. Distinct from an **Orphaned Collection**, a whole collection whose **Category** was removed from configuration.
 _Avoid_: orphaned item
 
 **Orphaned Collection**:
-A **Managed Collection** whose **Category** no longer exists in the plugin's configuration, or whose **Seed** is no longer selected — aged out of the lookback window, has no **Qualifying Results**, or was pushed out of the top **Seed** count; a candidate for cleanup.
+A **Managed Collection** whose **Category** no longer exists in the plugin's configuration; a candidate for cleanup.
 _Avoid_: stale collection, leftover collection
 
 **Watched** (item):
 An item that at least one Jellyfin user has played. Under any-user semantics, one play by anyone in the household makes the item Watched for everyone.
 _Avoid_: seen, completed
 
+**User-Watched** (item):
+An item that one specific Jellyfin user has played, under the same counts-as-played rule as **Watched**: partial or resumable playback counts. Distinct from **Watched**, which aggregates the whole household; an item User-Watched by one user is not thereby User-Watched by another.
+_Avoid_: personal watched, seen (per user)
+
 **Seed**:
-A recently **Watched** item, within a configurable lookback window, that grounds a **Recommendation Collection**. Seeds are chosen by how many **Qualifying Results** they have — most first — so a Watched item with no Qualifying Results is never a Seed.
+An item that one specific user has recently **User-Watched**, within a configurable lookback window, that grounds that user's **Recommendation Playlist**. Seeds are chosen by how many **Qualifying Results** they ground for that user — most first — so a User-Watched item with no Qualifying Results is never a Seed.
 _Avoid_: source title, trigger item
 
-**Recommendation Collection**:
-A **Managed Collection** named for its **Seed** ("Because You Watched …") whose members are the **Qualifying Results** for that **Seed**, ranked by similarity. A Seed with no Qualifying Results gets no collection.
-_Avoid_: row, "for you" row
+**Recommendation Playlist**:
+A Jellyfin playlist owned by, and private to, one user, named for that user's **Seed** ("Because You Watched …") whose members are the **Qualifying Results** the **Seed** grounds for that user, ranked by similarity. A Seed with no Qualifying Results gets no playlist.
+_Avoid_: row, "for you" row, Recommendation Collection, user collection
 
 **Qualifying Result**:
-An item no user has **Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Collection**. When no unwatched item in the library is highly rated, the rating requirement is waived library-wide for the run and similarity alone decides.
+An item the user has not **User-Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Playlist**. When nothing in the user's unwatched pool is highly rated, the rating requirement is waived for that user's run and similarity alone decides.
 _Avoid_: match, recommendation
 
 **Disabled Category**:
