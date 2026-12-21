@@ -69,4 +69,32 @@ public class RecommendationPlannerTests
         Assert.Equal("Because You Watched Dark Matter", plan.PlaylistName);
         Assert.Equal([match.Id], plan.MemberIds);
     }
+
+    [Fact]
+    public void Plan_ProducesAnEmptyPlanWhenDisabled()
+    {
+        // The toggle gates the per-user feature: even with a user state that
+        // would ground a Seed, a disabled setting plans nothing.
+        var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
+        var seed = Item(name: "Dark Matter", genres: ["Drama"]);
+        var match = Item(name: "Recommendation", genres: ["Drama"]);
+        var states = new[] { State(userId, (seed.Id, Now.AddHours(-3))) };
+
+        var plans = Plan([seed, match], states, Settings(enabled: false));
+
+        Assert.Empty(plans);
+    }
+
+    [Fact]
+    public void Plan_ProducesNoPlansForUsersWithoutState()
+    {
+        // Users are planned from their User-Watched state alone: with no
+        // states the run plans nothing, however rich the library is.
+        var seed = Item(name: "Dark Matter", genres: ["Drama"]);
+        var match = Item(name: "Recommendation", genres: ["Drama"]);
+
+        var plans = Plan([seed, match], []);
+
+        Assert.Empty(plans);
+    }
 }
