@@ -74,6 +74,80 @@ public class ProvenanceRegistryFileTests : IDisposable
     }
 
     [Fact]
+    public void SaveThenLoad_RoundTripsThePlaylistEntrysArtifactId()
+    {
+        // A playlist entry carries the id of the Jellyfin playlist artifact it
+        // owns, so reconciliation can match registry ownership against the
+        // playlists that exist; it round-trips with the entry.
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        var playlistId = Guid.NewGuid();
+        var registry = ProvenanceRegistry.Empty.WithPlaylist(
+            new PlaylistKey(userId, seedId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId, playlistId));
+
+        ProvenanceRegistryFile.Save(FilePath(), registry);
+
+        var loaded = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId, playlistId),
+            loaded.Playlists[new PlaylistKey(userId, seedId)]);
+    }
+
+    [Fact]
+    public void Load_OldPlaylistEntryWithoutAnArtifactIdLoadsTheEntryWithNullArtifactId()
+    {
+        // Backward compatibility: playlist entries written before the
+        // artifact-id field existed load unchanged — the field simply reads as
+        // null, and the entry stays valid.
+        Directory.CreateDirectory(_directory);
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "playlists": {
+                "{{userId}}:{{seedId}}": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "Severance" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            registry.Playlists[new PlaylistKey(userId, seedId)]);
+        Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
+    }
+
+    [Fact]
+    public void Load_UnparseableArtifactIdLoadsTheEntryWithNullArtifactId()
+    {
+        // An artifact-id hint that no longer parses degrades to null, the same
+        // way a corrupt provider id does: the entry's (user, seed) ownership
+        // survives.
+        Directory.CreateDirectory(_directory);
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "playlists": {
+                "{{userId}}:{{seedId}}": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "Severance", "playlistId": "not-a-guid" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            registry.Playlists[new PlaylistKey(userId, seedId)]);
+        Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
+    }
+
+    [Fact]
     public void Load_MissingFile_YieldsAnEmptyRegistry()
     {
         var registry = ProvenanceRegistryFile.Load(FilePath());
@@ -197,7 +271,7 @@ public class ProvenanceRegistryFileTests : IDisposable
                 "no-user": { "seedId": "{{seedId}}", "name": "Severance" },
                 "no-seed": { "userId": "{{userId}}", "name": "Severance" },
                 "garbage-user": { "userId": "not-a-guid", "seedId": "{{seedId}}", "name": "Silo" },
-                "no-name": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "" },
+                "no-name": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "", "playlistId": "{{Guid.NewGuid()}}" },
                 "{{userId}}:{{seedId}}": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "Severance" }
               }
             }
