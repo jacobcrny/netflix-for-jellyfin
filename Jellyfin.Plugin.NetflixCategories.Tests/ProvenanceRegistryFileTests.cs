@@ -32,8 +32,8 @@ public class ProvenanceRegistryFileTests : IDisposable
         var seedCollectionId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
         return ProvenanceRegistry.Empty
-            .With(categoryCollectionId, new CollectionSource(CollectionSourceKind.Category, "Horror"))
-            .With(seedCollectionId, new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439")));
+            .With(categoryCollectionId, new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"))
+            .With(seedCollectionId, new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, new ProviderId(ProviderKind.Tvdb, "466439")));
     }
 
     [Fact]
@@ -49,6 +49,28 @@ public class ProvenanceRegistryFileTests : IDisposable
         {
             Assert.Equal(source, loaded.Entries[collectionId]);
         }
+    }
+
+    [Fact]
+    public void SaveThenLoad_RoundTripsPlaylistEntriesWithUserIds()
+    {
+        // Recommendation Playlist entries are keyed on (user, seed) and carry
+        // the owning user's id; they round-trip beside the collection entries
+        // without disturbing them.
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        var registry = SampleRegistry()
+            .WithPlaylist(new PlaylistKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId));
+
+        ProvenanceRegistryFile.Save(FilePath(), registry);
+
+        var loaded = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(registry.Entries.Count, loaded.Entries.Count);
+        Assert.Equal(registry.Playlists.Count, loaded.Playlists.Count);
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            loaded.Playlists[new PlaylistKey(userId, seedId)]);
     }
 
     [Fact]
@@ -101,7 +123,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
         Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
@@ -124,7 +146,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
         Assert.Null(registry.Entries[collectionId].ProviderId);
     }
 
@@ -151,8 +173,84 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(2, registry.Entries.Count);
-        Assert.Equal(new CollectionSource(CollectionSourceKind.Category, "Horror"), registry.Entries[validId]);
-        Assert.Contains(registry.Entries.Values, source => source.Kind == CollectionSourceKind.Seed && source.SeedId == seedId);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"), registry.Entries[validId]);
+        Assert.Contains(registry.Entries.Values, source => source.Kind == ProvenanceSourceKind.Seed && source.SeedId == seedId);
+    }
+
+    [Fact]
+    public void Load_SkipsPlaylistEntriesMissingUserIdOrSeedId()
+    {
+        // Playlist entries missing the owning user's id, the Seed's id, or the
+        // name are skipped on load — the rest of the file, collection entries
+        // included, still loads.
+        Directory.CreateDirectory(_directory);
+        var collectionId = Guid.NewGuid();
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "collections": {
+                "{{collectionId}}": { "source": "Category", "name": "Horror" }
+              },
+              "playlists": {
+                "no-user": { "seedId": "{{seedId}}", "name": "Severance" },
+                "no-seed": { "userId": "{{userId}}", "name": "Severance" },
+                "garbage-user": { "userId": "not-a-guid", "seedId": "{{seedId}}", "name": "Silo" },
+                "no-name": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "" },
+                "{{userId}}:{{seedId}}": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "Severance" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(1, registry.Playlists.Count);
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            registry.Playlists[new PlaylistKey(userId, seedId)]);
+        Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"), registry.Entries[collectionId]);
+    }
+
+    [Fact]
+    public void Load_PlaylistOnlyFileWithoutCollectionsLoadsThePlaylists()
+    {
+        // The playlists property is additive: a file carrying only playlists
+        // (no collections property at all) loads them rather than yielding
+        // the empty registry.
+        Directory.CreateDirectory(_directory);
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "playlists": {
+                "{{userId}}:{{seedId}}": { "userId": "{{userId}}", "seedId": "{{seedId}}", "name": "Severance" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.False(registry.IsEmpty);
+        Assert.Empty(registry.Entries);
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, null, userId),
+            registry.Playlists[new PlaylistKey(userId, seedId)]);
+    }
+
+    [Fact]
+    public void Save_WithPlaylistEntries_KeepsTheSchemaVersionAtOne()
+    {
+        // The playlist extension is additive: the schema version stays 1, so
+        // files written before and after the change interoperate.
+        var registry = ProvenanceRegistry.Empty.WithPlaylist(
+            new PlaylistKey(Guid.NewGuid(), Guid.NewGuid()),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), null, Guid.NewGuid()));
+
+        ProvenanceRegistryFile.Save(FilePath(), registry);
+
+        Assert.Contains("\"version\": 1", File.ReadAllText(FilePath()));
     }
 
     [Fact]

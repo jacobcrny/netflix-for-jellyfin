@@ -150,7 +150,7 @@ public static class RecommendationPlanner
         new(
             seed.Id,
             seed.Name,
-            CollectionSource.RecommendationCollectionName(seed.Name),
+            ProvenanceSource.RecommendationCollectionName(seed.Name),
             RankMembers(qualifyingResults, cap).Select(item => item.Id).ToList(),
             providerId);
 
