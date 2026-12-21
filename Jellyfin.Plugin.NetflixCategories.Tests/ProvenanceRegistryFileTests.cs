@@ -294,9 +294,11 @@ public class ProvenanceRegistryFileTests : IDisposable
     {
         // The playlist extension is additive: the schema version stays 1, so
         // files written before and after the change interoperate.
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty.WithPlaylist(
-            new PlaylistKey(Guid.NewGuid(), Guid.NewGuid()),
-            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), Guid.NewGuid()));
+            new PlaylistKey(userId, seedId),
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
 

@@ -406,11 +406,12 @@ public class PlaylistReconciliationPlannerTests
         // (user, seed) key order, whatever order the registry enumerates in —
         // so repeated runs are stable.
         var users = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }.OrderBy(user => user).ToArray();
+        var (siloSeed, severanceSeed, falloutSeed) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var plan = PlaylistPlan(users[0], Guid.NewGuid(), "Severance");
         var registry = ProvenanceRegistry.Empty
-            .WithPlaylist(new PlaylistKey(users[2], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", Guid.NewGuid(), users[2]))
-            .WithPlaylist(new PlaylistKey(users[0], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), users[0], Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(users[1], Guid.NewGuid()), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", Guid.NewGuid(), users[1]));
+            .WithPlaylist(new PlaylistKey(users[2], siloSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloSeed, users[2]))
+            .WithPlaylist(new PlaylistKey(users[0], severanceSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severanceSeed, users[0], Guid.NewGuid()))
+            .WithPlaylist(new PlaylistKey(users[1], falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, users[1]));
 
         var actions = PlaylistReconciliationPlanner.Plan(registry, [plan], []);
 

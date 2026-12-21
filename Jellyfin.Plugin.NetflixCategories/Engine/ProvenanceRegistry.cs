@@ -93,13 +93,22 @@ public sealed record ProvenanceRegistry
     /// <summary>
     /// Returns a new registry with the Recommendation Playlist registered (or
     /// re-registered) under the given (user, seed) key. The source must carry
-    /// the key's user id and Seed id. The original registry is not modified.
+    /// the key's user id and Seed id: the state file persists the source's own
+    /// id fields and a load rebuilds the key from them, so a mismatched source
+    /// would be silently re-keyed on the next load — the guard fails fast here.
+    /// The original registry is not modified.
     /// </summary>
     /// <param name="key">The playlist's (user, seed) key.</param>
-    /// <param name="source">The source to record.</param>
+    /// <param name="source">The source to record: a Seed source whose user and Seed ids match the key.</param>
     /// <returns>A new registry containing the updated entry.</returns>
     public ProvenanceRegistry WithPlaylist(PlaylistKey key, ProvenanceSource source)
     {
+        if (!source.IsPlaylist || source.UserId != key.UserId || source.SeedId != key.SeedId)
+        {
+            throw new ArgumentException(
+                $"Playlist key ({key.UserId}, {key.SeedId}) requires a Seed source carrying that key's user and Seed ids: the state file persists the source's own id fields and a load rebuilds the key from them, so a mismatched source would be silently re-keyed on the next load.");
+        }
+
         var playlists = new Dictionary<PlaylistKey, ProvenanceSource>(Playlists) { [key] = source };
         return new ProvenanceRegistry(Entries, playlists);
     }
