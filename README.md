@@ -45,15 +45,15 @@ Each Category has an `Enabled` flag (default: on). A **Disabled Category** is fr
 
 ## "Because You Watched" Recommendation Collections
 
-Each run picks **Seeds** — the most recently Watched items inside a lookback window — and builds one Recommendation Collection per Seed, named "Because You Watched {Title}". Members are items no user has Watched, ranked by similarity to the Seed: 3 points per shared genre plus 2 points per shared cast/crew person; candidates with no overlap are dropped. A Seed with zero matching candidates gets no collection: empty Recommendation Collections are suppressed rather than created, and the collection is created — through the ordinary creation path — on a later run as soon as a matching candidate appears.
+Each run picks **Seeds** — the Watched items inside a lookback window with the most **Qualifying Results** — and builds one Recommendation Collection per Seed, named "Because You Watched {Title}", whose members are that Seed's Qualifying Results ranked by similarity. A Qualifying Result is an item no user has Watched that is similar enough to its Seed to score above zero — 3 points per shared genre plus 2 points per shared cast/crew person — and highly rated enough to belong: a community rating of at least 7.0. Seeds are ranked by their Qualifying Result count, most first (the most recently Watched item wins ties), and a Watched item with no Qualifying Results is never a Seed — no empty Recommendation Collection can be created. When no unwatched item in the library reaches 7.0, the rating bar is waived library-wide for the run and similarity alone decides Qualifying Results and membership: the feature degrades instead of vanishing.
 
 Three settings on the plugin settings page control the feature:
 
 - A global toggle to build Recommendation Collections (default: on). When off, existing Recommendation Collections are left untouched.
-- **Seed count**: how many of the most recently Watched items seed collections (default: 5).
+- **Seed count**: how many Watched items within the lookback window seed collections — those with the most Qualifying Results (default: 5).
 - **Lookback window**: only items Watched within this many days can seed (default: 30).
 
-The Managed Collections built from Seeds that age out of the window become Orphaned Collections (see below). A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed — and its poster keeps being resolved from external sources.
+A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so stale, empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed — and its poster keeps being resolved from external sources.
 
 ### Recommendation Collection posters
 
