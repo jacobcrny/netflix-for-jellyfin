@@ -37,12 +37,16 @@ An item that at least one Jellyfin user has played. Under any-user semantics, on
 _Avoid_: seen, completed
 
 **Seed**:
-A recently **Watched** item, within a configurable lookback window, that grounds a **Recommendation Collection**.
+A recently **Watched** item, within a configurable lookback window, that grounds a **Recommendation Collection**. Seeds are chosen by how many **Qualifying Results** they have — most first — so a Watched item with no Qualifying Results is never a Seed.
 _Avoid_: source title, trigger item
 
 **Recommendation Collection**:
-A **Managed Collection** named for its **Seed** ("Because You Watched …") whose members are items no user has **Watched**, ranked by similarity to the **Seed**.
+A **Managed Collection** named for its **Seed** ("Because You Watched …") whose members are the **Qualifying Results** for that **Seed**, ranked by similarity. A Seed with no Qualifying Results gets no collection.
 _Avoid_: row, "for you" row
+
+**Qualifying Result**:
+An item no user has **Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Collection**. When no unwatched item in the library is highly rated, the rating requirement is waived library-wide for the run and similarity alone decides.
+_Avoid_: match, recommendation
 
 **Disabled Category**:
 A **Category** switched off in configuration. Its **Managed Collection** stays frozen — neither synced nor cleaned up — until the category is re-enabled or removed; a Disabled Category without a **Managed Collection** is not given one until it is re-enabled.
