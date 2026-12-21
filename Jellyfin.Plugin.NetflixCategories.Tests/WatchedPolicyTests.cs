@@ -226,4 +226,35 @@ public class WatchedPolicyTests
         Assert.Contains(bobMovie.Id, bob.UserWatchedIds);
         Assert.DoesNotContain(aliceMovie.Id, bob.UserWatchedIds);
     }
+
+    [Fact]
+    public void ComputePerUser_CountsPartialPlaybackAsUserWatched()
+    {
+        // The same counts-as-played rule applies per user: a resume position
+        // or a play count without the completed flag still counts as played
+        // for that user; a record without any playback is ignored.
+        var resumed = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var playedThroughCount = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var notStarted = new WatchCandidate(Guid.NewGuid(), CategoryItemKind.Movie);
+        var userId = Guid.NewGuid();
+
+        var states = WatchedPolicy.ComputePerUser(
+            [resumed, playedThroughCount, notStarted],
+            [],
+            new Dictionary<Guid, IEnumerable<PlaybackRecord>>
+            {
+                [userId] =
+                [
+                    new PlaybackRecord(resumed.Id, Played: false, PlayCount: 0, PlaybackPositionTicks: 12345, LastPlayedDate: null),
+                    new PlaybackRecord(playedThroughCount.Id, Played: false, PlayCount: 2, PlaybackPositionTicks: 0, LastPlayedDate: null),
+                    new PlaybackRecord(notStarted.Id, Played: false, PlayCount: 0, PlaybackPositionTicks: 0, LastPlayedDate: null),
+                ],
+            });
+
+        var state = Assert.Single(states);
+        Assert.Equal(userId, state.UserId);
+        Assert.Contains(resumed.Id, state.UserWatchedIds);
+        Assert.Contains(playedThroughCount.Id, state.UserWatchedIds);
+        Assert.DoesNotContain(notStarted.Id, state.UserWatchedIds);
+    }
 }
