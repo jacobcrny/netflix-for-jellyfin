@@ -18,22 +18,22 @@
 
         <label class="checkboxContainer">
           <input is="emby-checkbox" type="checkbox" id="EnableOrphanCleanup" />
-          <span>Delete Orphaned Collections: managed collections whose Category was removed from configuration, or registered Recommendation Collections whose Seed is no longer selected — aged out of the lookback window, has no Qualifying Results, or was pushed out of the top Seed count</span>
+          <span>Delete Orphaned Collections: Managed Collections whose Category was removed from configuration</span>
         </label>
 
         <label class="checkboxContainer">
           <input is="emby-checkbox" type="checkbox" id="EnableRecommendationCollections" />
-          <span>Build "Because You Watched" Recommendation Collections</span>
+          <span>Build private "Because You Watched" Recommendation Playlists for each user</span>
         </label>
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="RecommendationSeedCount" label="Recommendation seeds" />
-          <div class="fieldDescription">How many Watched items within the lookback window seed a "Because You Watched" collection. Seeds are chosen by the number of Qualifying Results they have — unwatched, similar, highly rated items — most first, not by recency alone.</div>
+          <div class="fieldDescription">How many of each user's recently Watched items seed that user's private "Because You Watched" playlists. Per user, Seeds are chosen by the number of Qualifying Results they ground — items that user has not Watched, similar, highly rated — most first, not by recency alone.</div>
         </div>
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="RecommendationLookbackDays" label="Recommendation lookback (days)" />
-          <div class="fieldDescription">Only items Watched within this many days can seed a Recommendation Collection.</div>
+          <div class="fieldDescription">Only items a user Watched within this many days can seed that user's Recommendation Playlists.</div>
         </div>
 
         <div class="inputContainer">
