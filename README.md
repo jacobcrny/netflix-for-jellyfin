@@ -53,17 +53,7 @@ Three settings on the plugin settings page control the feature:
 - **Seed count**: how many Watched items within the lookback window seed collections — those with the most Qualifying Results (default: 5).
 - **Lookback window**: only items Watched within this many days can seed (default: 30).
 
-A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed — and its poster keeps being resolved from external sources.
-
-### Recommendation Collection posters
-
-Each Recommendation Collection carries the poster of its Seed. When the Seed's poster cannot be resolved locally — the Seed item is gone, or it has no local poster image — the plugin resolves a poster from external sources, in order:
-
-1. **TMDB** — when a TMDB API key is configured on the settings page (optional, off by default). An exact provider-id lookup when the Seed's name carries a `{tvdb-…}`, `{tmdb-…}`, or `{imdb-…}` marker; otherwise a title+year search (TV first, then movie).
-2. **Fanart.tv** — when the Fanart plugin is installed. Its personal API key is read automatically from the Fanart plugin's own configuration file, so no separate setup is needed; the poster is looked up by the Seed's provider id. A `tmdb-…` token or a missing provider id skips this source (Fanart.tv has no fuzzy name search).
-3. **Default tile** — the last resort, so every collection stays visually present.
-
-Fetched posters are cached in the plugin's data directory next to the category tiles; a local Seed poster that appears later wins over an external one. API keys and request URLs are never logged.
+A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed.
 
 ## Managed Collections: ownership and cleanup
 
@@ -71,7 +61,7 @@ The plugin records the collections it owns in a **Provenance Registry**: a JSON 
 
 On the first run (or after a lost registry), legacy collections are migrated: a collection named exactly like an enabled Category is adopted, and one named "Netflix - {Category}" is renamed to drop the prefix, then adopted. The rules are idempotent, so a lost registry re-migrates safely.
 
-A Managed Collection whose Category was removed from configuration, or a registered Recommendation Collection whose Seed is no longer selected — aged out of the lookback window, has no Qualifying Results, or was pushed out of the top Seed count — is an **Orphaned Collection**. A Recommendation Collection whose Seed *item* was deleted from the library is not orphaned — it is kept frozen, with its poster still resolved from external sources (see above). The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted.
+A Managed Collection whose Category was removed from configuration, or a registered Recommendation Collection whose Seed is no longer selected — aged out of the lookback window, has no Qualifying Results, or was pushed out of the top Seed count — is an **Orphaned Collection**. A Recommendation Collection whose Seed *item* was deleted from the library is not orphaned — it is kept frozen. The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted.
 
 ## Settings at a glance
 
@@ -83,7 +73,6 @@ A Managed Collection whose Category was removed from configuration, or a registe
 | Build "Because You Watched" Recommendation Collections | on | Global toggle for Recommendation Collections. |
 | Recommendation seeds | 5 | How many Watched items within the lookback window seed a Recommendation Collection — those with the most Qualifying Results (1–50). |
 | Recommendation lookback (days) | 30 | Only items Watched within this window can seed (1–365). |
-| TMDB API key | (empty) | Optional. Enables TMDB poster lookups for Recommendation Collections whose Seed poster cannot be resolved locally; when empty the plugin falls back to Fanart.tv and then the default tile. Never logged. |
 | Category toggles | on | Enable or disable individual Categories; a Disabled Category stays frozen. |
 | Categories JSON | — | Advanced: edit Category rules directly. |
 
@@ -95,9 +84,7 @@ source URL, license, and author in `tools/category_photos.json`
 (Openverse/Flickr CC and Wikimedia Commons, plus Pexels for a few categories;
 CC0 / public-domain preferred, permissive licenses accepted). Unknown or
 custom category names fall back to a generated `default` tile that shows the
-category name. Recommendation Collections carry their Seed's poster, with the
-external TMDB → Fanart.tv → default-tile fallback chain described in the
-"Because You Watched" section above.
+category name.
 
 To refresh the images:
 
