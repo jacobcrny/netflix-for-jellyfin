@@ -23,7 +23,7 @@ public class ManagedCollectionPlannerTests
 
     private static ProvenanceSource CategorySource(string name) => new(ProvenanceSourceKind.Category, name);
 
-    private static ProvenanceSource SeedSource(string title, Guid seedId, ProviderId? providerId = null) => new(ProvenanceSourceKind.Seed, title, seedId, providerId);
+    private static ProvenanceSource SeedSource(string title, Guid seedId) => new(ProvenanceSourceKind.Seed, title, seedId);
 
     private static ProvenanceRegistry Registry(params (Guid CollectionId, ProvenanceSource Source)[] entries) =>
         new(entries.ToDictionary(entry => entry.CollectionId, entry => entry.Source));

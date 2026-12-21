@@ -12,11 +12,10 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// writes poster bytes to disk only when they differ from the file already
 /// there, re-points the collection's Primary image only when the file changed
 /// or the image does not already reference it, and saves once — so
-/// steady-state runs do no image work. Category tiles and Recommendation
-/// Collection posters (a Seed's own poster, then TMDB, then Fanart.tv, then
-/// the default tile) all route through here; only where the bytes come from
-/// stays at the call site. The write/re-point decisions are pure
-/// (<see cref="PosterMaterialization"/>); this class only performs them.
+/// steady-state runs do no image work. Category tiles route through here;
+/// only where the bytes come from stays at the call site. The write/re-point
+/// decisions are pure (<see cref="PosterMaterialization"/>); this class only
+/// performs them.
 /// </summary>
 internal sealed class PosterMaterializer
 {
@@ -36,9 +35,8 @@ internal sealed class PosterMaterializer
     /// re-pointed only when the file changed or the image does not already
     /// reference it — so steady-state runs do no work. When the image is
     /// re-pointed, the collection is saved once; a non-null
-    /// <paramref name="sourceLabel"/> names the resolved poster source
-    /// ("Seed", "TMDB", "Fanart.tv") in the log line, while null stays silent
-    /// (the category-tile path).
+    /// <paramref name="sourceLabel"/> names the resolved poster source in
+    /// the log line, while null stays silent (the category-tile path).
     /// </summary>
     /// <param name="collection">The Managed Collection whose Primary image is materialized.</param>
     /// <param name="imagePath">The poster file's path inside the plugin data directory.</param>

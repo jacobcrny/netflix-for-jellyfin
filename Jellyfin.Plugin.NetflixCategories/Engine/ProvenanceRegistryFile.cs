@@ -38,12 +38,12 @@ public static class ProvenanceRegistryFile
     /// individual malformed entries — unparseable ids, unknown sources, missing
     /// names, or Seed sources without a SeedId — are skipped rather than failing
     /// the whole load. Playlist entries missing the owning user's id, the Seed's
-    /// id, or the name are skipped the same way. A provider id that no longer
-    /// matches the <see cref="ProviderId"/> wire format loads as null: the
-    /// entry's ownership survives a corrupt poster hint. A playlist entry whose
-    /// artifact-id hint is missing — a file written before the field existed —
-    /// or unparseable loads as null the same way: the entry's (user, seed)
-    /// ownership survives a corrupt artifact hint.
+    /// id, or the name are skipped the same way. Members no longer mapped by this
+    /// build — files written before the provider-id field was removed still
+    /// carry it — are ignored: the entry's ownership survives. A playlist entry
+    /// whose artifact-id hint is missing — a file written before the field
+    /// existed — or unparseable loads as null the same way: the entry's (user,
+    /// seed) ownership survives a corrupt artifact hint.
     /// </summary>
     /// <param name="path">Full path of the registry file.</param>
     /// <returns>The loaded registry, or <see cref="ProvenanceRegistry.Empty"/> when there is nothing usable to load.</returns>
@@ -76,10 +76,7 @@ public static class ProvenanceRegistryFile
                         continue;
                     }
 
-                    // The wire-format string on disk parses into the typed
-                    // provider-id; anything unparseable loads as null.
-                    ProviderId.TryParse(entry.ProviderId, out var providerId);
-                    entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId, providerId);
+                    entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId);
                 }
             }
 
@@ -93,8 +90,8 @@ public static class ProvenanceRegistryFile
                     // parseable user id, Seed id, or name is skipped — the
                     // rest of the file still loads. The artifact-id hint is
                     // not an identity field: one that is missing or
-                    // unparseable loads as null, the same way a corrupt
-                    // provider id degrades, so the entry's ownership survives.
+                    // unparseable loads as null, so the entry's ownership
+                    // survives.
                     if (entry is null
                         || string.IsNullOrWhiteSpace(entry.Name)
                         || entry.UserId is not { } userIdWire || !Guid.TryParse(userIdWire, out var userId)
@@ -107,7 +104,7 @@ public static class ProvenanceRegistryFile
                         ? parsedPlaylistId
                         : (Guid?)null;
 
-                    playlists[new PlaylistKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, null, userId, playlistId);
+                    playlists[new PlaylistKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, userId, playlistId);
                 }
             }
 
@@ -144,7 +141,6 @@ public static class ProvenanceRegistryFile
                     Source = entry.Value.Kind.ToString(),
                     Name = entry.Value.Name,
                     SeedId = entry.Value.SeedId,
-                    ProviderId = entry.Value.ProviderId?.ToWire(),
                 }),
             Playlists = registry.Playlists.ToDictionary(
                 entry => $"{entry.Key.UserId}:{entry.Key.SeedId}",
@@ -183,13 +179,6 @@ public static class ProvenanceRegistryFile
         public string Name { get; set; } = string.Empty;
 
         public Guid? SeedId { get; set; }
-
-        /// <summary>
-        /// The provider-id wire format for a Seed source (see <see cref="ProviderId"/>).
-        /// Absent from registry files written before the field existed, or
-        /// unparseable — those load with a null provider id.
-        /// </summary>
-        public string? ProviderId { get; set; }
     }
 
     private sealed class PlaylistFileEntry
@@ -213,8 +202,8 @@ public static class ProvenanceRegistryFile
         /// The id of the Jellyfin playlist artifact the entry owns. Read
         /// leniently: an entry missing the field — files written before it
         /// existed — loads with a null artifact id, and one carrying an
-        /// unparseable hint degrades to null the same way a corrupt provider id
-        /// does: the entry's (user, seed) ownership survives.
+        /// unparseable hint degrades to null the same way: the entry's
+        /// (user, seed) ownership survives.
         /// </summary>
         public string? PlaylistId { get; set; }
     }
