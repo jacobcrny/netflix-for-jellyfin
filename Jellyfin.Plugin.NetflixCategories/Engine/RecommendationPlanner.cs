@@ -4,12 +4,13 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// Pure planner for Recommendation Collections ("Because You Watched {Title}").
-/// Picks Seeds — Watched items inside a lookback window, ranked by how many
-/// Qualifying Results (unwatched items with a positive similarity score and a
-/// community rating of at least 7.0) they ground — scores unwatched candidates
-/// by plugin-computed similarity (genre overlap plus shared cast/crew persons),
-/// and produces one plan per Seed. Its signatures contain no Jellyfin types.
+/// Pure planner for per-user Recommendation Playlists ("Because You Watched {Title}").
+/// For each user: the unwatched pool is the items that user has not User-Watched;
+/// Seeds are that user's recently User-Watched items within the lookback window,
+/// ranked by the Qualifying Results they ground (pool items with a positive
+/// similarity score that clear the rating bar); members are the Seed's Qualifying
+/// Results, ranked by plugin-computed similarity (genre overlap plus shared
+/// cast/crew persons). Its signatures contain no Jellyfin types.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -18,22 +19,24 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <c>3 points per shared genre + 2 points per shared person</c>, matched
 /// case-insensitively. Genres weigh more because they are the curated, reliable
 /// signal; cast/crew overlap is a strong but sparser booster. Candidates scoring
-/// zero are dropped: a Recommendation Collection must be grounded in its Seed,
+/// zero are dropped: a Recommendation Playlist must be grounded in its Seed,
 /// not filled with arbitrary unwatched items.
 /// </para>
 /// <para>
-/// The rating bar is decided once per run and applies library-wide: when no
-/// unwatched item in the library reaches 7.0, the rating requirement is waived
-/// for the run and similarity alone decides Qualifying Results and membership.
-/// The waiver is the planner's one logging event, recorded at Information
-/// level on the optional <see cref="ILogger"/>.
+/// The rating bar is decided per user, per pool: when no item in that user's
+/// unwatched pool reaches 7.0, the rating requirement is waived for that user
+/// and similarity alone decides Qualifying Results and membership. Another
+/// user's playback is not this user's history: items only other users watched
+/// stay in the pool. The waiver is the planner's one logging event — one
+/// Information-level entry per waived user, on the optional <see cref="ILogger"/>.
 /// </para>
 /// <para>
-/// Ordering is deterministic so repeated runs are stable: members are ranked by
-/// score descending, then by name (case-insensitive), then by id; Seeds are
-/// ranked by Qualifying Result count descending, then by last-played recency
-/// descending, then by name, then by id. Seeds that ground no Qualifying
-/// Result are never planned — no empty collection can escape the planner.
+/// Ordering is deterministic so repeated runs are stable: users are processed in
+/// user-id order; members are ranked by score descending, then by name
+/// (case-insensitive), then by id; Seeds are ranked by Qualifying Result count
+/// descending, then by last-played recency descending, then by name, then by id.
+/// Seeds that ground no Qualifying Result are never planned — no empty playlist
+/// can escape the planner.
 /// </para>
 /// </remarks>
 public static class RecommendationPlanner
@@ -51,8 +54,8 @@ public static class RecommendationPlanner
     /// <summary>
     /// The Qualifying Result rating bar: a candidate must reach this community
     /// rating to ground a Seed or become a member. A planner constant, not a
-    /// setting. Waived library-wide for a run when no unwatched item in the
-    /// library reaches the bar (the valve).
+    /// setting. Waived per user when nothing in that user's unwatched pool
+    /// reaches the bar (the valve).
     /// </summary>
     private const float MinimumCommunityRating = 7.0f;
 
@@ -68,16 +71,18 @@ public static class RecommendationPlanner
     private readonly record struct ScoredCandidate(ItemSnapshot Item, int Score);
 
     /// <summary>
-    /// Plans the Recommendation Collections for a run.
+    /// Plans the Recommendation Playlists for a run, per user.
     /// </summary>
     /// <param name="items">The candidate item snapshots (the whole library view the adapter gathered).</param>
-    /// <param name="settings">The Recommendation Collections settings; a disabled setting yields an empty plan.</param>
-    /// <param name="maxItemsPerCategory">The global per-collection cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
+    /// <param name="userStates">Per-user User-Watched state from the <see cref="WatchedPolicy.ComputePerUser"/>; users without a state get no plans.</param>
+    /// <param name="settings">The Recommendation settings; a disabled setting yields an empty plan.</param>
+    /// <param name="maxItemsPerCategory">The global per-playlist cap, clamped by <see cref="MemberCap.Clamp"/> — the same shared cap <see cref="CategoryEngine.SelectMatches"/> applies.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
-    /// <param name="logger">Optional logger: the run records the library-wide rating-bar waiver at Information level when the valve fires. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
-    /// <returns>One plan per Seed, best-ranked Seed first, each with its collection name and ranked member ids.</returns>
-    public static IReadOnlyList<RecommendationCollectionPlan> Plan(
+    /// <param name="logger">Optional logger: the run records the per-user rating-bar waiver at Information level when the valve fires for a user. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
+    /// <returns>One plan per Seed per user, users in user-id order and Seeds best-ranked first within each user, each with the playlist name and ranked member ids.</returns>
+    public static IReadOnlyList<RecommendationPlaylistPlan> Plan(
         IEnumerable<ItemSnapshot> items,
+        IReadOnlyCollection<UserWatchedState> userStates,
         RecommendationSettings settings,
         int maxItemsPerCategory,
         DateTime now,
@@ -85,74 +90,85 @@ public static class RecommendationPlanner
     {
         if (!settings.Enabled)
         {
-            // Feature off: plan nothing. Existing Recommendation Collections are
-            // left untouched — cleanup of aged-out Seeds is a separate concern.
+            // Feature off: plan nothing. Existing Recommendation Playlists are
+            // left untouched — their removal is a separate concern.
             return [];
         }
 
-        // Materialize once: every sweep below reads this list, never the lazy
-        // input. One sweep picks the Seeds and scores each candidate Seed's
-        // Qualifying Results against the unwatched pool; each plan then orders
-        // that scored list into members. Names are stripped of trailing
-        // provider-ID metadata suffixes ("{tvdb-…}", "{tmdb-…}", "{imdb-…}")
-        // in this input pass, so Seed dedup, collection names, and member
-        // tie-breaks all see one clean name per title.
+        // Materialize once: every user's sweep below reads this list, never the
+        // lazy input. Names are stripped of trailing provider-ID metadata
+        // suffixes ("{tvdb-…}", "{tmdb-…}", "{imdb-…}") in this input pass, so
+        // Seed dedup, playlist names, and member tie-breaks all see one clean
+        // name per title.
         var snapshot = items.Select(CleanProviderIdSuffixes).ToList();
+        var cap = MemberCap.Clamp(maxItemsPerCategory);
 
-        // Provider-id extraction reads the RAW names before the strip pass: the
-        // typed provider-id rides the plan so the adapter can resolve an
-        // external poster for a Seed even after the item is gone from the
-        // library. Keyed by item id; a duplicate id simply overwrites.
-        var providerIds = new Dictionary<Guid, ProviderId?>();
-        foreach (var item in items)
+        // Users are processed in user-id order so repeated runs are stable,
+        // whatever order the states arrive in.
+        var plans = new List<RecommendationPlaylistPlan>();
+        foreach (var state in userStates.OrderBy(state => state.UserId))
         {
-            providerIds[item.Id] = ExtractProviderId(item.Name);
+            plans.AddRange(PlanForUser(state, snapshot, settings, cap, now, logger));
         }
 
-        // The rating bar is decided once per run and applies library-wide:
-        // waived when no unwatched item in the library reaches it — then
-        // similarity alone decides Qualifying Results and membership. The
-        // waiver is the planner's one logging event.
-        var ratingBarWaived = !snapshot.Any(item => !item.Watched && item.CommunityRating >= MinimumCommunityRating);
+        return plans;
+    }
+
+    /// <summary>
+    /// Plans every Recommendation Playlist for one user: decides the rating bar
+    /// against the user's unwatched pool alone, selects that user's Seeds from
+    /// that user's User-Watched state, and builds one plan per Seed with the
+    /// playlist name and the Seed's ranked member ids.
+    /// </summary>
+    private static List<RecommendationPlaylistPlan> PlanForUser(
+        UserWatchedState state,
+        List<ItemSnapshot> items,
+        RecommendationSettings settings,
+        int cap,
+        DateTime now,
+        ILogger? logger)
+    {
+        var userWatchedIds = state.UserWatchedIds.ToHashSet();
+
+        // The unwatched pool is the items this user has not User-Watched.
+        // Another user's playback is not this user's history: items only other
+        // users watched stay in the pool. Seeds are User-Watched, so no Seed
+        // ever lands in the pool, and this is the same pool members are drawn
+        // from — each candidate Seed's Qualifying Results are scored against
+        // it once, and the scored list doubles as the member-ordering input.
+        var pool = items.Where(item => !userWatchedIds.Contains(item.Id)).ToList();
+
+        // The rating bar is decided against this pool alone: waived when no
+        // item in the pool reaches it — then similarity alone decides
+        // Qualifying Results and membership for this user. The waiver is the
+        // planner's one logging event, one entry per waived user.
+        var ratingBarWaived = !pool.Any(item => item.CommunityRating >= MinimumCommunityRating);
         if (ratingBarWaived)
         {
             logger?.LogInformation(
-                "No unwatched item in the library reaches community rating {MinimumCommunityRating}: the rating bar is waived for this run and similarity alone decides Qualifying Results.",
+                "User {UserId}: no item in the user's unwatched pool reaches community rating {MinimumCommunityRating}: the rating bar is waived for this user and similarity alone decides Qualifying Results.",
+                state.UserId,
                 MinimumCommunityRating);
         }
 
-        // Seed selection scores each candidate Seed's Qualifying Results
-        // against the unwatched pool once; the scored lists ride along, so
-        // member ordering never re-scores. The pool is unwatched-only and
-        // Seeds are Watched, so members exclude Watched items and every
-        // Seed — no Recommendation Collection ever recommends a title the
-        // household already Watched or a title that grounds another one.
-        var seeds = SelectSeeds(snapshot, settings, now, ratingBarWaived);
-
-        var cap = MemberCap.Clamp(maxItemsPerCategory);
+        var seeds = SelectSeeds(state, items, userWatchedIds, pool, settings, now, ratingBarWaived);
 
         return seeds
-            .Select(seed => PlanForSeed(seed.Seed, seed.QualifyingResults, cap, providerIds.GetValueOrDefault(seed.Seed.Id)))
+            .Select(seed => new RecommendationPlaylistPlan(
+                state.UserId,
+                seed.Seed.Id,
+                seed.Seed.Name,
+                PlaylistName(seed.Seed.Name),
+                RankMembers(seed.QualifyingResults, cap).Select(item => item.Id).ToList()))
             .ToList();
     }
 
     /// <summary>
-    /// Builds one Recommendation Collection plan for a Seed: the collection name
-    /// from the single formatter, the Seed's provider-id token, plus the Seed's
-    /// similarity-ranked, capped member ids ordered from its scored Qualifying
-    /// Results.
+    /// The single formatter for Recommendation Playlist names: "Because You
+    /// Watched {Seed title}", with no username prefix — the playlist is
+    /// already private to its owner.
     /// </summary>
-    private static RecommendationCollectionPlan PlanForSeed(
-        ItemSnapshot seed,
-        List<ScoredCandidate> qualifyingResults,
-        int cap,
-        ProviderId? providerId) =>
-        new(
-            seed.Id,
-            seed.Name,
-            CollectionSource.RecommendationCollectionName(seed.Name),
-            RankMembers(qualifyingResults, cap).Select(item => item.Id).ToList(),
-            providerId);
+    private static string PlaylistName(string seedTitle) => $"Because You Watched {seedTitle}";
 
     /// <summary>
     /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
@@ -162,44 +178,6 @@ public static class RecommendationPlanner
     private static readonly Regex ProviderIdSuffix = new(
         @"\s*(?:\{\s*(?:tvdb|tmdb|imdb)\s*-[^}]*\})+\s*$",
         RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// A single provider-ID metadata marker, e.g. "{tvdb-466439}": the recovery
-    /// view of <see cref="ProviderIdSuffix"/>, used to extract the provider token
-    /// from a raw name before the suffix strip pass.
-    /// </summary>
-    private static readonly Regex ProviderMarker = new(
-        @"\{\s*(tvdb|tmdb|imdb)\s*-\s*([^{}]*)\}",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
-    /// Extracts the Seed's typed provider-id from a raw item name's trailing
-    /// provider-ID suffix; null when the name carries none. When markers are
-    /// stacked, the first one wins. The marker's contents are normalized through
-    /// <see cref="ProviderId.TryParse"/> — the provider is lower-cased and the
-    /// id trimmed — so "{tvdb - 466439}" yields the same value as
-    /// "{tvdb-466439}". A marker with an empty id yields null — there is no id
-    /// to look up.
-    /// </summary>
-    private static ProviderId? ExtractProviderId(string name)
-    {
-        var suffix = ProviderIdSuffix.Match(name);
-        if (!suffix.Success)
-        {
-            return null;
-        }
-
-        var marker = ProviderMarker.Match(suffix.Value);
-        if (!marker.Success)
-        {
-            return null;
-        }
-
-        var id = marker.Groups[2].Value.Trim();
-        return id.Length == 0 || !ProviderId.TryParse(marker.Groups[1].Value + "-" + id, out var providerId)
-            ? null
-            : providerId;
-    }
 
     /// <summary>
     /// Returns a snapshot with trailing provider-ID metadata suffixes stripped from
@@ -212,23 +190,27 @@ public static class RecommendationPlanner
     }
 
     /// <summary>
-    /// Picks the Seeds: the <paramref name="settings"/>-capped number of best-ranked
-    /// eligible items within the lookback window (inclusive at the window's edge).
-    /// Ranking is by quality: a Seed's Qualifying Result count — the unwatched items
-    /// its similarity would ground and that clear the rating bar (waived library-wide
-    /// when <paramref name="ratingBarWaived"/>) — descending, with last-played recency,
-    /// name (case-insensitive), and id as deterministic tie-breaks. Seeds are also
-    /// deduplicated by name (case-insensitive), keeping the best-ranked version:
-    /// the collection name is derived from the Seed's name, so two Seeds sharing a
-    /// name would otherwise plan the same collection twice. A Seed that grounds no
-    /// Qualifying Result is dropped — a Recommendation Collection must be grounded
-    /// in its Seed, so an ungrounded Seed would plan an empty collection. Each
-    /// selected Seed travels with its scored Qualifying Results — scored once
-    /// here against the unwatched pool — so member ordering never re-scores
-    /// the pool.
+    /// Picks one user's Seeds: the <paramref name="settings"/>-capped number of
+    /// best-ranked eligible items within the lookback window (inclusive at the
+    /// window's edge). Eligible Seeds are the items the user has User-Watched
+    /// with a last-played timestamp for that user (from
+    /// <paramref name="state"/>) inside the window. Ranking is by quality: a
+    /// Seed's Qualifying Result count — the pool items its similarity would
+    /// ground and that clear the rating bar (waived for the user when
+    /// <paramref name="ratingBarWaived"/>) — descending, with last-played
+    /// recency, name (case-insensitive), and id as deterministic tie-breaks.
+    /// Seeds are also deduplicated by name (case-insensitive), keeping the
+    /// best-ranked version: the playlist name is derived from the Seed's name,
+    /// so two Seeds sharing a name would otherwise plan the same playlist
+    /// twice. A Seed that grounds no Qualifying Result is dropped — a
+    /// Recommendation Playlist must be grounded in its Seed, so an ungrounded
+    /// Seed would plan an empty playlist.
     /// </summary>
     private static List<(ItemSnapshot Seed, List<ScoredCandidate> QualifyingResults)> SelectSeeds(
+        UserWatchedState state,
         List<ItemSnapshot> items,
+        HashSet<Guid> userWatchedIds,
+        List<ItemSnapshot> pool,
         RecommendationSettings settings,
         DateTime now,
         bool ratingBarWaived)
@@ -236,21 +218,17 @@ public static class RecommendationPlanner
         var seedCount = Math.Clamp(settings.SeedCount, 1, ConfigurationDefaults.MaxSeedCount);
         var lookbackStart = now.AddDays(-Math.Max(settings.LookbackDays, 1));
 
-        // The pool is every unwatched item: Seeds are Watched, so no Seed ever
-        // lands in it, and this is the same pool members are drawn from — each
-        // candidate Seed's Qualifying Results are scored against it once, and
-        // the scored list doubles as the member-ordering input.
-        var candidatePool = items.Where(item => !item.Watched).ToList();
-
         return items
-            .Where(item => item.Watched
-                && item.LastPlayed is { } lastPlayed
+            .Where(item => userWatchedIds.Contains(item.Id)
+                && state.LastPlayedById.TryGetValue(item.Id, out var lastPlayed)
                 && lastPlayed >= lookbackStart
                 && !string.IsNullOrWhiteSpace(item.Name))
-            .Select(item => (Seed: item, QualifyingResults: QualifyingResults(item, candidatePool, ratingBarWaived)))
+            .Select(item => (
+                Seed: item,
+                QualifyingResults: QualifyingResults(item, pool, ratingBarWaived)))
             .Where(scored => scored.QualifyingResults.Count > 0)
             .OrderByDescending(scored => scored.QualifyingResults.Count)
-            .ThenByDescending(scored => scored.Seed.LastPlayed)
+            .ThenByDescending(scored => state.LastPlayedById[scored.Seed.Id])
             .ThenBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
             .ThenBy(scored => scored.Seed.Id)
             .DistinctBy(scored => scored.Seed.Name, StringComparer.OrdinalIgnoreCase)
@@ -259,9 +237,9 @@ public static class RecommendationPlanner
     }
 
     /// <summary>
-    /// Returns a Seed's Qualifying Results as scored candidates: the unwatched
-    /// candidates whose similarity against the Seed scores above zero and that
-    /// clear the rating bar (waived library-wide when <paramref name="ratingBarWaived"/>).
+    /// Returns a Seed's Qualifying Results as scored candidates: the pool items
+    /// whose similarity against the Seed scores above zero and that clear the
+    /// rating bar (waived for the user when <paramref name="ratingBarWaived"/>).
     /// Scored once per Seed: Seed ranking counts the list, member ordering
     /// orders it and takes the cap.
     /// </summary>
@@ -279,14 +257,14 @@ public static class RecommendationPlanner
     /// <summary>
     /// Whether a candidate clears the Qualifying Result rating bar: rated at or
     /// above <see cref="MinimumCommunityRating"/>, or the bar is waived for the
-    /// run. Unrated candidates never clear an active bar.
+    /// user. Unrated candidates never clear an active bar.
     /// </summary>
     private static bool MeetsTheRatingBar(ItemSnapshot candidate, bool ratingBarWaived) =>
         ratingBarWaived || candidate.CommunityRating >= MinimumCommunityRating;
 
     /// <summary>
     /// Orders a Seed's scored Qualifying Results into the Recommendation
-    /// Collection's members, capped at <paramref name="cap"/>: score
+    /// Playlist's members, capped at <paramref name="cap"/>: score
     /// descending, then name (case-insensitive), then id. The scoring and the
     /// rating-bar filter happened once per Seed in <see cref="QualifyingResults"/>.
     /// </summary>

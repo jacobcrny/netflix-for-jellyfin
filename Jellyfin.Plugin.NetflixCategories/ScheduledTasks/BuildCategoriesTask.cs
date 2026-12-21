@@ -113,17 +113,22 @@ public class BuildCategoriesTask : IScheduledTask
         _logger.LogInformation("Provenance registry holds {Count} registered collections", registry.Entries.Count);
 
         var recommendationsEnabled = configuration.EnableRecommendationCollections;
-        var seedPlans = recommendationsEnabled
-            ? RecommendationPlanner.Plan(
-                snapshots,
-                new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
-                configuration.MaxItemsPerCategory,
-                now,
-                _logger)
-            : [];
-        _logger.LogInformation("Planning {Count} Recommendation Collections", seedPlans.Count);
 
-        var context = new BuildContext(snapshots, seedPlans, boxesetsById, configuration, now);
+        // Per-user Recommendation Playlist planning (ticket #37) replaces the
+        // household Recommendation Collections path. The per-user User-Watched
+        // state and playlist delivery land in ticket #39; until then the
+        // planner runs with no user state and plans nothing, and the
+        // managed-collection planner receives no Seed plans.
+        var playlistPlans = RecommendationPlanner.Plan(
+            snapshots,
+            [],
+            new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
+            configuration.MaxItemsPerCategory,
+            now,
+            _logger);
+        _logger.LogInformation("Planning {Count} Recommendation Playlists", playlistPlans.Count);
+
+        var context = new BuildContext(snapshots, [], boxesetsById, configuration, now);
         var categorySnapshots = categories
             .Where(category => !string.IsNullOrWhiteSpace(category.Name))
             .Select(category => new CategorySnapshot(category.Name, category.Enabled, CategoryRuleTranslation.Translate(category)))
@@ -131,7 +136,7 @@ public class BuildCategoriesTask : IScheduledTask
         var collectionSnapshots = existingBoxesets
             .Select(boxset => new CollectionSnapshot(boxset.Id, boxset.Name))
             .ToList();
-        var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots, seedPlans, recommendationsEnabled, snapshots.Select(snapshot => snapshot.Id).ToList());
+        var plan = ManagedCollectionPlanner.Plan(registry, categorySnapshots, collectionSnapshots, [], recommendationsEnabled, snapshots.Select(snapshot => snapshot.Id).ToList());
 
         for (var index = 0; index < plan.Count; index++)
         {
