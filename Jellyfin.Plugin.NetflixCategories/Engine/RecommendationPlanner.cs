@@ -1,4 +1,3 @@
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
@@ -201,20 +200,12 @@ public static class RecommendationPlanner
         bool RatingBarWaived);
 
     /// <summary>
-    /// Trailing provider-ID metadata suffixes Jellyfin appends to some item names,
-    /// e.g. "{tvdb-466439}", "{tmdb-123}", "{imdb-tt0111161}". Matches only at the
-    /// end of the name, so markers embedded mid-title are left alone.
-    /// </summary>
-    private static readonly Regex ProviderIdSuffix = new(
-        @"\s*(?:\{\s*(?:tvdb|tmdb|imdb)\s*-[^}]*\})+\s*$",
-        RegexOptions.Compiled | RegexOptions.CultureInvariant);
-
-    /// <summary>
     /// Returns a snapshot with trailing provider-ID metadata suffixes stripped from
     /// its name; the same instance when the name has no such suffix. A Nameless
     /// Item — a null or whitespace-only name — is returned untouched: the
     /// regex never receives a null, and the caller's post-clean filter drops
-    /// the item.
+    /// the item. The stripping itself is the shared <see cref="ItemNameFilter"/>
+    /// rule, so the planner and the ingestion guard can never drift apart.
     /// </summary>
     private static ItemSnapshot CleanProviderIdSuffixes(ItemSnapshot item)
     {
@@ -223,7 +214,7 @@ public static class RecommendationPlanner
             return item;
         }
 
-        var name = ProviderIdSuffix.Replace(item.Name, string.Empty);
+        var name = ItemNameFilter.CleanProviderIdSuffixes(item.Name);
         return name == item.Name ? item : item with { Name = name };
     }
 
