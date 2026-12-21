@@ -1,10 +1,10 @@
 # Netflix Categories for Jellyfin
 
-A Jellyfin 12.4 plugin that builds and synchronizes Netflix-style Managed Collections: rule-based **Categories** and **"Because You Watched"** Recommendation Collections.
+A Jellyfin 12.4 plugin that builds and synchronizes Netflix-style Managed Collections — rule-based **Categories** — and grounds private per-user **"Because You Watched"** Recommendation Playlists in each user's **User-Watched** history.
 
 ## What it does
 
-The scheduled task **Netflix Categories > Build Netflix Categories** (daily by default) builds and syncs two kinds of Managed Collections:
+The scheduled task **Netflix Categories > Build Netflix Categories** (daily by default) builds and syncs two kinds of artifacts:
 
 **Categories** — named rules over your library, each synced into one Managed Collection. The plugin ships with a default catalog of twelve:
 
@@ -21,7 +21,7 @@ The scheduled task **Netflix Categories > Build Netflix Categories** (daily by d
 - Documentaries
 - Family & Kids
 
-**Recommendation Collections** — "Because You Watched {Title}" collections grounded in what your household recently Watched (see below).
+**Recommendation Playlists** — private, per-user "Because You Watched {Title}" playlists grounded in what that user recently **User-Watched** (see below).
 
 Everything is configured on the plugin settings page: **Dashboard > Plugins > Netflix Categories**.
 
@@ -43,25 +43,25 @@ A **Match** is a library item that satisfies every rule of its Category:
 
 Each Category has an `Enabled` flag (default: on). A **Disabled Category** is frozen: its Managed Collection is kept but not synchronized, renamed, or cleaned up until the Category is re-enabled or removed. A Disabled Category without a Managed Collection is not given one until it is re-enabled.
 
-## "Because You Watched" Recommendation Collections
+## "Because You Watched" Recommendation Playlists
 
-Each run picks **Seeds** — the Watched items inside a lookback window with the most **Qualifying Results** — and builds one Recommendation Collection per Seed, named "Because You Watched {Title}", whose members are that Seed's Qualifying Results ranked by similarity. A Qualifying Result is an item no user has Watched that is similar enough to its Seed to score above zero — 3 points per shared genre plus 2 points per shared cast/crew person — and highly rated enough to belong: a community rating of at least 7.0. Seeds are ranked by their Qualifying Result count, most first (the most recently Watched item wins ties), and a Watched item with no Qualifying Results is never a Seed — no empty Recommendation Collection can be created. When no unwatched item in the library reaches 7.0, the rating bar is waived library-wide for the run and similarity alone decides Qualifying Results and membership: the feature degrades instead of vanishing.
+Each run picks **Seeds** per user — the items that user recently **User-Watched** inside a lookback window with the most **Qualifying Results** — and builds one private **Recommendation Playlist** per Seed, named "Because You Watched {Title}" and owned by that user alone, whose members are that Seed's Qualifying Results ranked by similarity. A Qualifying Result is an item that user has not User-Watched — items only other users watched stay eligible — that is similar enough to its Seed to score above zero (3 points per shared genre plus 2 points per shared cast/crew person) and highly rated enough to belong: a community rating of at least 7.0. The 7.0 bar is decided per user: when nothing in that user's unwatched pool reaches it, the bar is waived for that user's run and similarity alone decides Qualifying Results and membership. Seeds rank by their Qualifying Result count, most first (the most recently User-Watched item wins ties), and a Seed grounding no Qualifying Result is never a Seed — no empty playlist can be created.
 
 Three settings on the plugin settings page control the feature:
 
-- A global toggle to build Recommendation Collections (default: on). When off, existing Recommendation Collections are left untouched.
-- **Seed count**: how many Watched items within the lookback window seed collections — those with the most Qualifying Results (default: 5).
-- **Lookback window**: only items Watched within this many days can seed (default: 30).
+- A global toggle to build private per-user Recommendation Playlists (default: on). When off, existing Recommendation Playlists are left untouched.
+- **Seed count**: how many of each user's recently User-Watched items within the lookback window seed that user's playlists — those with the most Qualifying Results (default: 5).
+- **Lookback window**: only items a user has User-Watched within this many days can seed (default: 30).
 
-A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed.
+Playlists are reconciled fully every run: for every user the plugin creates, updates (name and members), and deletes the playlists it owns to match the current plan exactly. A playlist whose Seed aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count is deleted immediately — no orphan-cleanup gating applies and nothing is frozen: a playlist is a pure function of the user's recent history. Hand-made playlists are never touched; hand-edits to owned playlists are overwritten each run.
 
 ## Managed Collections: ownership and cleanup
 
-The plugin records the collections it owns in a **Provenance Registry**: a JSON state file mapping each Managed Collection to its Category or Seed. Only plugin-registered collections are ever synchronized, renamed, or deleted — hand-made collections are never adopted, renamed, or touched.
+The plugin records the artifacts it owns in a **Provenance Registry**: a JSON state file mapping each Managed Collection to its Category and each Recommendation Playlist to its owning user and Seed — collections by id, playlists by (user, seed). Only plugin-registered artifacts are ever synchronized, renamed, or deleted — hand-made collections and playlists are never adopted, renamed, or touched.
 
-On the first run (or after a lost registry), legacy collections are migrated: a collection named exactly like an enabled Category is adopted, and one named "Netflix - {Category}" is renamed to drop the prefix, then adopted. The rules are idempotent, so a lost registry re-migrates safely.
+On the first run (or after a lost registry), legacy collections are migrated: a collection named exactly like an enabled Category is adopted, and one named "Netflix - {Category}" is renamed to drop the prefix, then adopted. The rules are idempotent, so a lost registry re-migrates safely. Upgraded installs also delete every registered Seed-sourced household Recommendation Collection: the registry proves ownership, and each deletion is logged. A lost or corrupt registry leaves old household collections untouched forever — the registry stays the only ownership mechanism.
 
-A Managed Collection whose Category was removed from configuration, or a registered Recommendation Collection whose Seed is no longer selected — aged out of the lookback window, has no Qualifying Results, or was pushed out of the top Seed count — is an **Orphaned Collection**. A Recommendation Collection whose Seed *item* was deleted from the library is not orphaned — it is kept frozen. The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted.
+A Managed Collection whose Category was removed from configuration is an **Orphaned Collection**. The **Delete Orphaned Collections** toggle (default: on) decides whether Orphaned Collections are deleted during runs; when off, Orphaned Collections are still logged, but nothing is deleted. Recommendation Playlists are not Orphaned Collections: the toggle does not gate them — they are reconciled fully every run (see above).
 
 ## Settings at a glance
 
@@ -70,9 +70,9 @@ A Managed Collection whose Category was removed from configuration, or a registe
 | Max items per category | 50 | Cap on the number of items in each generated collection (1–500). |
 | Remove items that no longer match | on | Sync removes Stale Items from Managed Collections. |
 | Delete Orphaned Collections | on | Delete Orphaned Collections during runs; when off they are logged but kept. |
-| Build "Because You Watched" Recommendation Collections | on | Global toggle for Recommendation Collections. |
-| Recommendation seeds | 5 | How many Watched items within the lookback window seed a Recommendation Collection — those with the most Qualifying Results (1–50). |
-| Recommendation lookback (days) | 30 | Only items Watched within this window can seed (1–365). |
+| Build private "Because You Watched" Recommendation Playlists for each user | on | Global toggle for per-user Recommendation Playlists. |
+| Recommendation seeds | 5 | How many of each user's recently User-Watched items within the lookback window seed that user's playlists — those with the most Qualifying Results (1–50). |
+| Recommendation lookback (days) | 30 | Only items a user has User-Watched within this window can seed (1–365). |
 | Category toggles | on | Enable or disable individual Categories; a Disabled Category stays frozen. |
 | Categories JSON | — | Advanced: edit Category rules directly. |
 

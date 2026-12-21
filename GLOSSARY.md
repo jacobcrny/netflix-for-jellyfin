@@ -17,7 +17,7 @@ A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, an
 _Avoid_: playlist, user collection
 
 **Provenance Registry**:
-A JSON state file mapping each plugin-owned artifact's id — a **Managed Collection** or a **Recommendation Playlist** — to the source it derives from: the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
+A JSON state file mapping each plugin-owned artifact to the source it derives from — by id for **Managed Collections**, by (user, seed) for **Recommendation Playlists** — the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
 _Avoid_: manifest, index, ownership table
 
 **Sync**:
