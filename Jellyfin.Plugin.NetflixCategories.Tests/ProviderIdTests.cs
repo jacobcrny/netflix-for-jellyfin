@@ -83,7 +83,9 @@ public class ProviderIdTests
         // becomes the plan's typed value, normalized — "{tvdb - 466439}" and
         // "{tvdb-466439}" agree — and the value's wire format parses back to
         // the same value. Each Seed needs a Qualifying Result (an unwatched
-        // title sharing its genre) to be planned at all.
+        // title sharing its genre — the rating bar is waived library-wide for
+        // the run because no fixture item carries a community rating) to be
+        // planned at all.
         var normalized = Item("Title (2026) {tvdb - 466439}", Now.AddHours(-1), ["Drama"]);
         var verbatim = Item("Other Title {tvdb-466439}", Now.AddHours(-2), ["Drama"]);
         var match = Item("Match", Now, ["Drama"], watched: false);

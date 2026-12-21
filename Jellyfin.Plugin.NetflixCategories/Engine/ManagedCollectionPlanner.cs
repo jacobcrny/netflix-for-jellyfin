@@ -166,11 +166,16 @@ public static class ManagedCollectionPlanner
                 var registered = FindRegisteredSeed(registry, existingCollections, claimed, seedPlan.SeedId);
                 if (registered is not null)
                 {
-                    // Suppression is a creation-time decision only: a registered
-                    // Recommendation Collection that later empties out keeps its
-                    // Keep-path behavior — it stays registered and refills when
-                    // candidates appear (issue #16, ADR 0001). The Seed is in the
-                    // current plan, so the Keep means sync.
+                    // Suppression is a creation-time decision only. Under the
+                    // quality-ranked Seed selection (issue #30) a Seed plan
+                    // always carries at least one member, so the empty-
+                    // registration scenario no longer reaches this branch from
+                    // the recommendation planner: a Seed that loses all its
+                    // Qualifying Results leaves the plan and its registered
+                    // collection is Deleted via phase 3a (self-heal — ADR
+                    // 0001's keep-when-empty non-goal is vacated; recorded in
+                    // spec #30). The Seed is in the current plan, so the Keep
+                    // means sync.
                     claimed.Add(registered.Id);
                     plans.Add(new ManagedCollectionPlan(ManagedCollectionOutcome.Keep, registered.Id, seedPlan.CollectionName, source, ManagedCollectionKeepIntent.Sync));
                     continue;
@@ -193,8 +198,10 @@ public static class ManagedCollectionPlanner
 
             // Phase 3a: registered Recommendation Collections whose Seed is no
             // longer in the plan split on the library snapshot:
-            //   - the Seed item is still in the library but was not selected: it
-            //     aged out of the lookback window — an Orphaned Collection, Delete;
+            //   - the Seed item is still in the library but was not selected:
+            //     the Seed aged out of the lookback window, has no Qualifying
+            //     Results, or was pushed out of the top Seed count — an
+            //     Orphaned Collection, Delete;
             //   - the Seed item is absent from the library: the item was deleted,
             //     so the collection is KEPT, frozen — there is no Seed left to
             //     recompute members from, mirroring the Disabled-Category freeze;

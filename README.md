@@ -53,7 +53,7 @@ Three settings on the plugin settings page control the feature:
 - **Seed count**: how many Watched items within the lookback window seed collections — those with the most Qualifying Results (default: 5).
 - **Lookback window**: only items Watched within this many days can seed (default: 30).
 
-A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so stale, empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed — and its poster keeps being resolved from external sources.
+A registered Recommendation Collection whose Seed is no longer selected — it aged out of the window, has no Qualifying Results, or was pushed out of the top Seed count — becomes an **Orphaned Collection**: the existing orphan cleanup (see below) deletes it, so empty collections left behind by earlier runs heal themselves away. A Recommendation Collection whose Seed **item** was deleted from the library is not orphaned: it is kept frozen — its members are never recomputed — and its poster keeps being resolved from external sources.
 
 ### Recommendation Collection posters
 
