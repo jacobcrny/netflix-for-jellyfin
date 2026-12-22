@@ -1,6 +1,6 @@
 # Netflix Categories
 
-A Jellyfin plugin that turns rule-based **Categories** into synchronized, Netflix-style **Managed Collections** in a Jellyfin library, and grounds private per-user **Recommendation Playlists** in each user's **User-Watched** history.
+A Jellyfin plugin that turns rule-based **Categories** into synchronized, Netflix-style **Managed Collections** in a Jellyfin library, and grounds household-visible **Recommendation Collections** in each user's **User-Watched** history.
 
 ## Language
 
@@ -17,7 +17,7 @@ A Jellyfin collection (BoxSet) owned by the plugin: it creates, synchronizes, an
 _Avoid_: playlist, user collection
 
 **Provenance Registry**:
-A JSON state file mapping each plugin-owned artifact to the source it derives from — by id for **Managed Collections**, by (user, seed) for **Recommendation Playlists** — the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
+A JSON state file mapping each plugin-owned artifact to the source it derives from — by id for **Managed Collections** and **Recommendation Collections**, recording each one's owning user and **Seed** — the plugin's only ownership mechanism. A missing, corrupt, or future-versioned file loads as empty, opening the first-run migration window; the migration rules are idempotent, so a lost registry re-migrates safely.
 _Avoid_: manifest, index, ownership table
 
 **Sync**:
@@ -41,19 +41,19 @@ An item that one specific Jellyfin user has played, under the same counts-as-pla
 _Avoid_: personal watched, seen (per user)
 
 **Seed**:
-An item that one specific user has recently **User-Watched**, within a configurable lookback window, carrying at least one genre, that grounds that user's **Recommendation Playlist**. Seeds are ranked by how many **Qualifying Results** they ground for that user — most first — but at most one Seed per **Genre Group** is chosen. A User-Watched item with no Qualifying Results, and an item with no genre, are never a Seed.
+An item that one specific user has recently **User-Watched**, within a configurable lookback window, carrying at least one genre, that grounds that user's **Recommendation Collection**. Seeds are ranked by how many **Qualifying Results** they ground for that user — most first — but at most one Seed per **Genre Group** is chosen. A User-Watched item with no Qualifying Results, and an item with no genre, are never a Seed.
 _Avoid_: source title, trigger item
 
 **Genre Group**:
-For one user, the set of that user's **Seeds** sharing one genre — the first genre of each Seed's genre list, matched case-insensitively. A Genre Group is represented by its best-ranked Seed and yields at most one **Recommendation Playlist**.
+For one user, the set of that user's **Seeds** sharing one genre — the first genre of each Seed's genre list, matched case-insensitively. A Genre Group is represented by its best-ranked Seed and yields exactly one **Recommendation Collection**.
 _Avoid_: genre row, genre feed
 
-**Recommendation Playlist**:
-A Jellyfin playlist owned by, and private to, one user, named for the best-ranked **Seed** of one of that user's **Genre Groups** ("Because You Watched …") whose members are the **Qualifying Results** that Seed grounds for that user, ranked by similarity. A Genre Group yields at most one Recommendation Playlist; a Seed with no Qualifying Results gets no playlist.
-_Avoid_: row, "for you" row, Recommendation Collection, user collection
+**Recommendation Collection**:
+A household-visible Jellyfin collection (BoxSet) owned by the plugin, named "{User} — Because You Watched {SeedTitle}" after the best-ranked **Seed** of one of that user's **Genre Groups**, whose members are the **Qualifying Results** that Seed grounds for that user, ranked by similarity, at most 8 of them. One Genre Group yields exactly one Recommendation Collection; a Seed with no Qualifying Results gets none. The username prefix restores attribution that per-user privacy no longer provides.
+_Avoid_: playlist, row, "for you" row, user collection
 
 **Qualifying Result**:
-An item the user has not **User-Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Playlist**. When nothing in the user's unwatched pool is highly rated, the rating requirement is waived for that user's run and similarity alone decides.
+An item the user has not **User-Watched** that is similar enough to a **Seed** and highly rated enough to belong in that Seed's **Recommendation Collection**. When nothing in the user's unwatched pool is highly rated, the rating requirement is waived for that user's run and similarity alone decides.
 _Avoid_: match, recommendation
 
 **Nameless Item**:
