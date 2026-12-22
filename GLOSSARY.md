@@ -41,11 +41,15 @@ An item that one specific Jellyfin user has played, under the same counts-as-pla
 _Avoid_: personal watched, seen (per user)
 
 **Seed**:
-An item that one specific user has recently **User-Watched**, within a configurable lookback window, that grounds that user's **Recommendation Playlist**. Seeds are chosen by how many **Qualifying Results** they ground for that user — most first — so a User-Watched item with no Qualifying Results is never a Seed.
+An item that one specific user has recently **User-Watched**, within a configurable lookback window, carrying at least one genre, that grounds that user's **Recommendation Playlist**. Seeds are ranked by how many **Qualifying Results** they ground for that user — most first — but at most one Seed per **Genre Group** is chosen. A User-Watched item with no Qualifying Results, and an item with no genre, are never a Seed.
 _Avoid_: source title, trigger item
 
+**Genre Group**:
+For one user, the set of that user's **Seeds** sharing one genre — the first genre of each Seed's genre list, matched case-insensitively. A Genre Group is represented by its best-ranked Seed and yields at most one **Recommendation Playlist**.
+_Avoid_: genre row, genre feed
+
 **Recommendation Playlist**:
-A Jellyfin playlist owned by, and private to, one user, named for that user's **Seed** ("Because You Watched …") whose members are the **Qualifying Results** the **Seed** grounds for that user, ranked by similarity. A Seed with no Qualifying Results gets no playlist.
+A Jellyfin playlist owned by, and private to, one user, named for the best-ranked **Seed** of one of that user's **Genre Groups** ("Because You Watched …") whose members are the **Qualifying Results** that Seed grounds for that user, ranked by similarity. A Genre Group yields at most one Recommendation Playlist; a Seed with no Qualifying Results gets no playlist.
 _Avoid_: row, "for you" row, Recommendation Collection, user collection
 
 **Qualifying Result**:
