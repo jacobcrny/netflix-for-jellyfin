@@ -1,9 +1,9 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// The (user, seed) key of a Recommendation Playlist entry in the provenance
-/// registry: one playlist per user per Seed, so the same title seeds separate
-/// playlists for different users.
+/// The (user, seed) key of a playlist-era Recommendation Playlist entry in
+/// the provenance registry: one playlist per user per Seed, so the same title
+/// seeds separate playlists for different users.
 /// </summary>
 /// <param name="UserId">The id of the user who owns the playlist.</param>
 /// <param name="SeedId">The id of the Seed item grounding the playlist.</param>
@@ -11,10 +11,11 @@ public readonly record struct PlaylistKey(Guid UserId, Guid SeedId);
 
 /// <summary>
 /// The provenance registry: the plugin's only ownership mechanism. Maps each
-/// plugin-owned artifact — a Managed Collection or a Recommendation Playlist —
-/// to the <see cref="ProvenanceSource"/> it is derived from: Managed
-/// Collections under the collection's id (<see cref="Entries"/>), Recommendation
-/// Playlists under their (user, seed) key (<see cref="Playlists"/>). Persisted
+/// plugin-owned artifact — a Managed Collection or a playlist-era
+/// Recommendation Playlist — to the <see cref="ProvenanceSource"/> it is
+/// derived from: Managed Collections under the collection's id
+/// (<see cref="Entries"/>), playlist-era Recommendation Playlists under their
+/// (user, seed) key (<see cref="Playlists"/>). Persisted
 /// as a small JSON state file (see <see cref="ProvenanceRegistryFile"/>);
 /// a missing or corrupt file loads as <see cref="Empty"/>, which the
 /// <see cref="ManagedCollectionPlanner"/> treats as the first 2.0 run.
@@ -49,7 +50,9 @@ public sealed record ProvenanceRegistry
     public IReadOnlyDictionary<Guid, ProvenanceSource> Entries { get; }
 
     /// <summary>
-    /// Gets the registered Recommendation Playlists, keyed by (user, seed).
+    /// Gets the registered playlist-era Recommendation Playlists, keyed by
+    /// (user, seed) — the playlist → Recommendation Collections migration's
+    /// targets; empty once the migration has run.
     /// </summary>
     public IReadOnlyDictionary<PlaylistKey, ProvenanceSource> Playlists { get; }
 

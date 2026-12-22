@@ -11,6 +11,7 @@ using MediaBrowser.Controller.Entities.Movies;
 using MediaBrowser.Controller.Entities.TV;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
+using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Model.Entities;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
@@ -21,22 +22,27 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// Scheduled task that builds Netflix-like Jellyfin collections and per-user
 /// Recommendation Collections. Thin adapter: queries the library, maps items to
 /// engine snapshots, delegates selection to the <see cref="CategoryEngine"/>
-/// and the <see cref="RecommendationPlanner"/>, runs the legacy migration
-/// (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>: registered
-/// user-less Seed-sourced household Recommendation Collections are deleted and
-/// their registry entries dropped), and applies the plans through the Jellyfin
-/// APIs. The plans carry the lifecycle decisions — sync, freeze, and the
-/// migration deletions — so the adapter executes them and decides nothing.
-/// Recommendation Collections are household-visible BoxSets: each plan is
-/// reconciled against the registry and the BoxSets that exist — kept and
-/// synchronized, renamed on drift, or created fresh and registered under the
-/// new BoxSet's id.
+/// and the <see cref="RecommendationPlanner"/>, runs the migrations and the
+/// cleanup (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>:
+/// registered user-less Seed-sourced household Recommendation Collections are
+/// deleted and their registry entries dropped;
+/// <see cref="PlaylistReconciliationPlanner.PlanPlaylistMigration"/>: the
+/// playlist-era Recommendation Playlists are deleted as superseded artifacts;
+/// <see cref="PlaylistReconciliationPlanner.PlanCollectionCleanup"/>: the
+/// out-of-plan Recommendation Collections are deleted), and applies the plans
+/// through the Jellyfin APIs. The plans carry the lifecycle decisions — sync,
+/// freeze, and the deletions — so the adapter executes them and decides
+/// nothing. Recommendation Collections are household-visible BoxSets: each
+/// plan is reconciled against the registry and the BoxSets that exist — kept
+/// and synchronized, renamed on drift, or created fresh and registered under
+/// the new BoxSet's id.
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
     private readonly IApplicationPaths _applicationPaths;
     private readonly ICollectionManager _collectionManager;
     private readonly ILibraryManager _libraryManager;
+    private readonly IPlaylistManager _playlistManager;
     private readonly IUserManager _userManager;
     private readonly IUserDataManager _userDataManager;
     private readonly ILogger<BuildCategoriesTask> _logger;
@@ -54,6 +60,7 @@ public class BuildCategoriesTask : IScheduledTask
         IApplicationPaths applicationPaths,
         ICollectionManager collectionManager,
         ILibraryManager libraryManager,
+        IPlaylistManager playlistManager,
         IUserManager userManager,
         IUserDataManager userDataManager,
         ILogger<BuildCategoriesTask> logger)
@@ -61,6 +68,7 @@ public class BuildCategoriesTask : IScheduledTask
         _applicationPaths = applicationPaths;
         _collectionManager = collectionManager;
         _libraryManager = libraryManager;
+        _playlistManager = playlistManager;
         _userManager = userManager;
         _userDataManager = userDataManager;
         _logger = logger;
@@ -177,16 +185,42 @@ public class BuildCategoriesTask : IScheduledTask
         // orphan-cleanup toggle; idempotent.
         var legacyDeletions = ManagedCollectionPlanner.PlanLegacyMigration(registry);
 
+        // Playlist-era migration (ticket #50, ADR 0004): every registered
+        // playlist is superseded by Recommendation Collections and deleted —
+        // the registry entry is the only ownership proof, so hand-made
+        // playlists are invisible. Planned against the same pre-application
+        // registry as everything above; ungated like the legacy migration —
+        // a superseded artifact is superseded regardless of the toggle.
+        var playlistMigrations = PlaylistReconciliationPlanner.PlanPlaylistMigration(registry);
+
+        // Out-of-plan cleanup (ticket #50): the registered user-owned
+        // Recommendation Collections whose (user, seed) fell out of the
+        // current plan — genre-deduplication losers and gone Seeds — are
+        // deleted. Gated by the recommendations toggle like the planner:
+        // with recommendations off the plan is empty, and an ungated cleanup
+        // would delete every registered collection.
+        IReadOnlyList<RecommendationCleanupDeletion> recommendationCleanups = recommendationsEnabled
+            ? PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, collectionPlans)
+            : [];
+
         // One progress accounting across all phases: every applied action —
-        // migration deletion, Managed Collection, or Recommendation Collection
-        // — advances the run by one step.
-        var totalSteps = plan.Count + legacyDeletions.Count + collectionPlans.Count;
+        // migration or cleanup deletion, Managed Collection, or Recommendation
+        // Collection — advances the run by one step.
+        var totalSteps = plan.Count + legacyDeletions.Count + playlistMigrations.Count + collectionPlans.Count + recommendationCleanups.Count;
         var completedSteps = 0;
         foreach (var deletion in legacyDeletions)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             registry = ApplyLegacyDeletion(deletion, context, registry);
+            progress.Report(++completedSteps / (double)totalSteps * 100D);
+        }
+
+        foreach (var migration in playlistMigrations)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            registry = ApplyPlaylistMigrationDeletion(migration, registry);
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
@@ -216,6 +250,14 @@ public class BuildCategoriesTask : IScheduledTask
                 SaveRegistry(registryPath, registry);
             }
 
+            progress.Report(++completedSteps / (double)totalSteps * 100D);
+        }
+
+        foreach (var cleanup in recommendationCleanups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            registry = ApplyRecommendationCleanupDeletion(cleanup, context, registry);
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
@@ -465,6 +507,74 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
+    /// Applies one playlist-era migration deletion (ticket #50, ADR 0004) and
+    /// returns the updated registry: deletes the registered Recommendation
+    /// Playlist and drops its registry entry. The registry is the only
+    /// ownership proof, so a hand-made playlist — whatever its name — is
+    /// invisible and never touched. An entry recorded before artifact ids
+    /// existed carries a null playlist id: there is no artifact to delete, so
+    /// the entry is dropped only, never name-matched. A playlist that vanished
+    /// since the run's enumeration — hand-deleted, or a deleted user's private
+    /// playlists cascaded with the account — simply drops the stale entry.
+    /// </summary>
+    private ProvenanceRegistry ApplyPlaylistMigrationDeletion(
+        PlaylistMigrationDeletion deletion,
+        ProvenanceRegistry registry)
+    {
+        if (deletion.PlaylistId is { } playlistId)
+        {
+            var playlist = _playlistManager.GetPlaylistForUser(playlistId, deletion.Key.UserId);
+            if (playlist is not null)
+            {
+                _libraryManager.DeleteItem(
+                    playlist,
+                    new DeleteOptions { DeleteFileLocation = false, DeleteFromExternalProvider = false },
+                    playlist.GetParent(),
+                    false);
+                _logger.LogInformation("Deleted Recommendation Playlist {PlaylistName} ({PlaylistId}) for user {UserId}: replaced by Recommendation Collections", deletion.Source.CollectionName, playlistId, deletion.Key.UserId);
+            }
+            else
+            {
+                _logger.LogInformation("Recommendation Playlist {PlaylistName} ({PlaylistId}) no longer exists; dropped its stale registry entry", deletion.Source.CollectionName, playlistId);
+            }
+        }
+        else
+        {
+            _logger.LogInformation("Recommendation Playlist {PlaylistName} was recorded without an artifact id; dropped its registry entry", deletion.Source.CollectionName);
+        }
+
+        return registry.WithoutPlaylist(deletion.Key);
+    }
+
+    /// <summary>
+    /// Applies one out-of-plan Recommendation Collection cleanup (ticket #50)
+    /// and returns the updated registry: deletes the registered user-owned
+    /// Recommendation Collection whose (user, seed) fell out of the current
+    /// plan — a genre-deduplication loser or a gone Seed, with no frozen-gone
+    /// semantics — and drops its registry entry. The registry is the only
+    /// ownership proof, so a hand-made collection is invisible and never
+    /// touched. A collection that vanished since the run's snapshot simply
+    /// drops the stale entry.
+    /// </summary>
+    private ProvenanceRegistry ApplyRecommendationCleanupDeletion(
+        RecommendationCleanupDeletion deletion,
+        BuildContext context,
+        ProvenanceRegistry registry)
+    {
+        if (context.BoxesetsById.TryGetValue(deletion.CollectionId, out var collection))
+        {
+            _libraryManager.DeleteItem(collection, new DeleteOptions());
+            _logger.LogInformation("Deleted Recommendation Collection {CollectionName} ({CollectionId}): fell out of the current recommendation plan", collection.Name, deletion.CollectionId);
+        }
+        else
+        {
+            _logger.LogInformation("Recommendation Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry", deletion.Source.CollectionName, deletion.CollectionId);
+        }
+
+        return registry.Without(deletion.CollectionId);
+    }
+
+    /// <summary>
     /// Applies one Recommendation Collection plan and returns the updated
     /// registry together with whether the collection was created: a plan whose
     /// (user, seed) pair is already registered — and whose BoxSet still exists
@@ -476,8 +586,8 @@ public class BuildCategoriesTask : IScheduledTask
     /// artifact. Stale entries (registered, BoxSet gone) fall through to
     /// creation; the end-of-run prune drops them. Playlist-era registry
     /// entries — keyed (user, seed) under <see cref="ProvenanceRegistry.Playlists"/>
-    /// — are a different artifact kind and are never touched here: they linger
-    /// until the migration ticket (#50) deletes them.
+    /// — are a different artifact kind and are never touched here: the
+    /// playlist-era migration (#50) deletes them.
     /// </summary>
     private async Task<(ProvenanceRegistry Registry, bool Created)> ApplyRecommendationPlanAsync(
         RecommendationCollectionPlan plan,

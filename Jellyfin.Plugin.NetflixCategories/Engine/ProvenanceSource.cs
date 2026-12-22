@@ -27,7 +27,7 @@ public enum ProvenanceSourceKind
 /// <param name="Name">For a Category source, the Category's configured name; for a Seed source, the Seed's display name.</param>
 /// <param name="SeedId">For a Seed source, the id of the Seed item; null for a Category source.</param>
 /// <param name="UserId">The owning user's id: set for a user-owned Recommendation Collection entry and for a playlist-era Recommendation Playlist entry, null for a Category collection and a legacy household collection.</param>
-/// <param name="PlaylistId">For a Recommendation Playlist entry, the id of the Jellyfin playlist artifact the entry owns — the link reconciliation uses to match ownership against the playlists that exist. Null for Managed Collections (whose id is the <see cref="ProvenanceRegistry.Entries"/> key) and for playlist entries written before the field existed or carrying an unparseable hint; a Managed Collection source never carries one.</param>
+/// <param name="PlaylistId">For a playlist-era Recommendation Playlist entry, the id of the Jellyfin playlist artifact the entry owns — the link the playlist-era migration uses to find the playlist to delete. Null for Managed Collections (whose id is the <see cref="ProvenanceRegistry.Entries"/> key) and for playlist entries written before the field existed or carrying an unparseable hint; a Managed Collection source never carries one.</param>
 public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Guid? SeedId = null, Guid? UserId = null, Guid? PlaylistId = null)
 {
     /// <summary>

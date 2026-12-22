@@ -1,150 +1,86 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// Pure reconciliation planner for Recommendation Playlists: given the
-/// <see cref="ProvenanceRegistry"/>, the current per-user plans from the
-/// <see cref="RecommendationPlanner"/>, and a snapshot of the plugin's owned
-/// playlists as they exist, it assigns every owned/registered playlist and
-/// every plan entry one action — <see cref="PlaylistReconciliationOutcome.Create"/>,
-/// <see cref="PlaylistReconciliationOutcome.Update"/>,
-/// <see cref="PlaylistReconciliationOutcome.Delete"/>, or
-/// <see cref="PlaylistReconciliationOutcome.Keep"/> — so the owned playlists
-/// match the current plan exactly. Its signatures contain no Jellyfin types.
+/// Pure migration and cleanup planner for the playlist-era artifacts: given
+/// the <see cref="ProvenanceRegistry"/> and the current per-user plans from
+/// the <see cref="RecommendationPlanner"/>, it plans the deletions that
+/// finish the playlist → Recommendation Collections migration (ticket #50,
+/// ADR 0004) — <see cref="PlanPlaylistMigration"/> deletes every registered
+/// playlist-era Recommendation Playlist, and
+/// <see cref="PlanCollectionCleanup"/> deletes the registered user-owned
+/// Recommendation Collections that fell out of the current plan. Its
+/// signatures contain no Jellyfin types.
 /// </summary>
 /// <remarks>
 /// <para>
-/// The registry is the only ownership mechanism, and it is the snapshot's
-/// identity source: the caller projects registered entries onto the playlists
-/// that exist, so unregistered (hand-made) playlists are outside the planner's
-/// world by construction and never appear in any action. Registry keys are
-/// (user, seed): the same title seeds different users' playlists
-/// independently.
+/// The registry is the only ownership mechanism: hand-made playlists and
+/// collections are invisible to both planners by construction and never
+/// appear in any deletion, whatever their name or members. The registry is
+/// also the only ownership the deletions need — an artifact outside the
+/// registry is hand-made and is never touched, and an entry recorded without
+/// an artifact id is dropped from the registry without any name matching.
 /// </para>
 /// <para>
-/// Full reconciliation, no freeze and no orphan-cleanup gating (ADR 0002): a
-/// playlist whose Seed aged out of the plan is Deleted immediately, and a
-/// registry entry whose playlist artifact no longer exists surfaces a Delete so
-/// the stale entry is dropped from the registry. Hand-edits to owned playlists
-/// do not stick — a name or member difference from the plan is an Update that
-/// replaces both, and a snapshot whose members could not be determined is
-/// treated as differing for the same reason.
-/// </para>
-/// <para>
-/// Ordering is deterministic so repeated runs are stable: planned actions
-/// follow the plan order the <see cref="RecommendationPlanner"/> produces, and
-/// aged-out Deletes follow in (user, seed) key order.
+/// Ordering is deterministic so repeated runs are stable: playlist migrations
+/// come in (user, seed) key order, collection cleanups in collection-id
+/// order, whatever order the registry enumerates in.
 /// </para>
 /// </remarks>
 public static class PlaylistReconciliationPlanner
 {
     /// <summary>
-    /// Plans the reconciliation of every owned Recommendation Playlist for one
-    /// run.
+    /// Plans the playlist-era migration (ticket #50, ADR 0004): the
+    /// Recommendation Playlists this run deletes. Every entry of
+    /// <see cref="ProvenanceRegistry.Playlists"/> is a playlist-era
+    /// Recommendation Playlist the plugin owns — the registry is the sole
+    /// ownership proof, so hand-made playlists are invisible by construction,
+    /// whatever their name or members. Playlists are superseded by
+    /// Recommendation Collections, so the migration runs every run, ungated,
+    /// and is idempotent: once the deletions are applied the map is empty and
+    /// re-planning plans nothing. Entries recorded before artifact ids existed
+    /// carry a null playlist id — there is no artifact to delete, and the
+    /// adapter drops the entry only.
     /// </summary>
-    /// <param name="registry">The provenance registry; playlist entries key ownership on (user, seed). An empty registry owns nothing: every plan entry is a Create.</param>
-    /// <param name="playlistPlans">The current per-user plans from the <see cref="RecommendationPlanner"/>. A plan entry whose (user, seed) is not registered is a Create; one that is registered is reconciled against the snapshot.</param>
-    /// <param name="ownedPlaylists">A snapshot of the owned playlists as they exist — the registry projected onto the playlists that exist. Entries the registry does not own are ignored, never acted on.</param>
-    /// <returns>One action per plan entry and per owned/registered playlist: planned actions in plan order, then aged-out Deletes in (user, seed) key order.</returns>
-    public static IReadOnlyList<PlaylistReconciliationPlan> Plan(
-        ProvenanceRegistry registry,
-        IReadOnlyList<RecommendationCollectionPlan> playlistPlans,
-        IReadOnlyCollection<OwnedPlaylistSnapshot> ownedPlaylists)
+    /// <param name="registry">The provenance registry; every entry of its Playlists map is a migration target.</param>
+    /// <returns>One deletion per registered playlist entry, ordered by (user, seed) so repeated runs are stable.</returns>
+    public static IReadOnlyList<PlaylistMigrationDeletion> PlanPlaylistMigration(ProvenanceRegistry registry)
     {
-        var actions = new List<PlaylistReconciliationPlan>();
-        var planned = new HashSet<PlaylistKey>();
-
-        // The snapshot is the registry projected onto the playlists that exist;
-        // it is looked up by artifact id. A duplicate artifact id in the
-        // snapshot is an input fault — the first occurrence wins.
-        var ownedById = new Dictionary<Guid, OwnedPlaylistSnapshot>();
-        foreach (var snapshot in ownedPlaylists)
-        {
-            ownedById.TryAdd(snapshot.PlaylistId, snapshot);
-        }
-
-        foreach (var playlistPlan in playlistPlans)
-        {
-            var key = new PlaylistKey(playlistPlan.UserId, playlistPlan.SeedId);
-            planned.Add(key);
-            if (!registry.Playlists.TryGetValue(key, out var source))
-            {
-                // Not owned: create. The registry is the only ownership
-                // mechanism, so a same-named hand-made playlist is never
-                // adopted or touched.
-                actions.Add(PlanCreate(playlistPlan));
-                continue;
-            }
-
-            if (source.PlaylistId is { } playlistId && ownedById.TryGetValue(playlistId, out var existing))
-            {
-                // Owned and present: the plan states Keep when the playlist
-                // already matches the plan exactly — same name, same ranked
-                // members in the same order — and Update otherwise. A name or
-                // member difference replaces both wholesale, and a snapshot
-                // whose members could not be determined counts as differing:
-                // hand-edits to owned playlists do not stick (ADR 0002).
-                var matchesPlan = existing.Name == playlistPlan.CollectionName
-                    && existing.MemberIds is not null
-                    && existing.MemberIds.SequenceEqual(playlistPlan.MemberIds);
-                actions.Add(new PlaylistReconciliationPlan(
-                    matchesPlan ? PlaylistReconciliationOutcome.Keep : PlaylistReconciliationOutcome.Update,
-                    playlistId,
-                    playlistPlan.UserId,
-                    playlistPlan.SeedId,
-                    playlistPlan.CollectionName,
-                    playlistPlan.MemberIds,
-                    source));
-            }
-            else
-            {
-                // Registered, but no artifact fulfills the plan entry: the
-                // entry carries no artifact id, or the registered artifact no
-                // longer exists. Create fresh — registering under (user,
-                // seed) replaces the stale entry with the new artifact id.
-                actions.Add(PlanCreate(playlistPlan));
-            }
-        }
-
-        // Phase 2: registry entries whose (user, seed) left the plan — the
-        // Seed aged out, the user disappeared, or the entry is stale because
-        // its playlist artifact is gone. Delete immediately (no freeze, no
-        // orphan-cleanup gating — ADR 0002), which also drops the stale entry
-        // from the registry; an entry recorded without an artifact id carries
-        // a null playlist id, so there is no artifact to delete. Sorted by
-        // (user, seed) so repeated runs are stable whatever order the registry
-        // enumerates in.
-        foreach (var (key, source) in registry.Playlists.OrderBy(entry => entry.Key.UserId).ThenBy(entry => entry.Key.SeedId))
-        {
-            if (planned.Contains(key))
-            {
-                continue;
-            }
-
-            actions.Add(new PlaylistReconciliationPlan(
-                PlaylistReconciliationOutcome.Delete,
-                source.PlaylistId,
-                key.UserId,
-                key.SeedId,
-                source.CollectionName,
-                [],
-                source));
-        }
-
-        return actions;
+        return registry.Playlists
+            .OrderBy(entry => entry.Key.UserId)
+            .ThenBy(entry => entry.Key.SeedId)
+            .Select(entry => new PlaylistMigrationDeletion(entry.Key, entry.Value.PlaylistId, entry.Value))
+            .ToList();
     }
 
     /// <summary>
-    /// The Create action for a plan entry: a fresh (user, seed, Seed) source
-    /// with a null artifact id, which the adapter stamps into the registry
-    /// once the playlist exists.
+    /// Plans the out-of-plan Recommendation Collection cleanup (ticket #50):
+    /// the user-owned Recommendation Collection BoxSets whose (user, seed) is
+    /// not in the current plan — a genre-deduplication loser, or a gone Seed
+    /// with no frozen-gone semantics. The registry is the sole ownership proof:
+    /// only <see cref="ProvenanceRegistry.Entries"/> entries with a Seed
+    /// source and an owning user are targeted, and only when their key is not
+    /// planned — collections still in the plan belong to the #49 path,
+    /// Category entries to the <see cref="ManagedCollectionPlanner"/>, and
+    /// user-less Seed entries to
+    /// <see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>. Keys are
+    /// (user, seed), not names: a renamed Seed still matches its key.
     /// </summary>
-    private static PlaylistReconciliationPlan PlanCreate(RecommendationCollectionPlan playlistPlan) =>
-        new(
-            PlaylistReconciliationOutcome.Create,
-            null,
-            playlistPlan.UserId,
-            playlistPlan.SeedId,
-            playlistPlan.CollectionName,
-            playlistPlan.MemberIds,
-            new ProvenanceSource(ProvenanceSourceKind.Seed, playlistPlan.SeedTitle, playlistPlan.SeedId, playlistPlan.UserId));
+    /// <param name="registry">The provenance registry; only its user-owned Seed-sourced collection entries are candidates.</param>
+    /// <param name="collectionPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/>; their (user, seed) pairs are the planned set.</param>
+    /// <returns>One deletion per registered out-of-plan collection, ordered by collection id so repeated runs are stable.</returns>
+    public static IReadOnlyList<RecommendationCleanupDeletion> PlanCollectionCleanup(
+        ProvenanceRegistry registry,
+        IReadOnlyList<RecommendationCollectionPlan> collectionPlans)
+    {
+        var planned = new HashSet<PlaylistKey>(
+            collectionPlans.Select(plan => new PlaylistKey(plan.UserId, plan.SeedId)));
+
+        return registry.Entries
+            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed
+                && entry.Value.UserId is { } userId
+                && (entry.Value.SeedId is null || !planned.Contains(new PlaylistKey(userId, entry.Value.SeedId.Value))))
+            .OrderBy(entry => entry.Key)
+            .Select(entry => new RecommendationCleanupDeletion(entry.Key, entry.Value))
+            .ToList();
+    }
 }
