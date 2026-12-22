@@ -19,9 +19,9 @@ public class ProvenanceRegistryTests
         var seedId = Guid.NewGuid();
         var source = new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId);
 
-        var registry = ProvenanceRegistry.Empty.WithPlaylist(new PlaylistKey(userId, seedId), source);
+        var registry = ProvenanceRegistry.Empty.WithPlaylist(new UserSeedKey(userId, seedId), source);
 
-        Assert.Equal(source, registry.Playlists[new PlaylistKey(userId, seedId)]);
+        Assert.Equal(source, registry.Playlists[new UserSeedKey(userId, seedId)]);
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public class ProvenanceRegistryTests
 
         var ex = Assert.Throws<ArgumentException>(() =>
             ProvenanceRegistry.Empty.WithPlaylist(
-                new PlaylistKey(keyUser, seedId),
+                new UserSeedKey(keyUser, seedId),
                 new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, otherUser)));
 
         Assert.Contains(keyUser.ToString(), ex.Message);
@@ -53,7 +53,7 @@ public class ProvenanceRegistryTests
 
         var ex = Assert.Throws<ArgumentException>(() =>
             ProvenanceRegistry.Empty.WithPlaylist(
-                new PlaylistKey(userId, keySeed),
+                new UserSeedKey(userId, keySeed),
                 new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", otherSeed, userId)));
 
         Assert.Contains(keySeed.ToString(), ex.Message);
@@ -69,7 +69,7 @@ public class ProvenanceRegistryTests
 
         var ex = Assert.Throws<ArgumentException>(() =>
             ProvenanceRegistry.Empty.WithPlaylist(
-                new PlaylistKey(userId, seedId),
+                new UserSeedKey(userId, seedId),
                 new ProvenanceSource(ProvenanceSourceKind.Category, "Horror")));
 
         Assert.Contains(userId.ToString(), ex.Message);

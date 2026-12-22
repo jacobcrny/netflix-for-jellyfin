@@ -100,7 +100,7 @@ public static class ProvenanceRegistryFile
                 }
             }
 
-            var playlists = new Dictionary<PlaylistKey, ProvenanceSource>();
+            var playlists = new Dictionary<UserSeedKey, ProvenanceSource>();
             if (file.Playlists is not null)
             {
                 foreach (var entry in file.Playlists.Values)
@@ -124,7 +124,7 @@ public static class ProvenanceRegistryFile
                         ? parsedPlaylistId
                         : (Guid?)null;
 
-                    playlists[new PlaylistKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, userId, playlistId);
+                    playlists[new UserSeedKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, userId, playlistId);
                 }
             }
 

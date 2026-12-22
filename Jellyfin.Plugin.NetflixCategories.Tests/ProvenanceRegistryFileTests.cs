@@ -84,7 +84,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
         var registry = SampleRegistry()
-            .WithPlaylist(new PlaylistKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
+            .WithPlaylist(new UserSeedKey(userId, seedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
 
@@ -94,7 +94,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Equal(registry.Playlists.Count, loaded.Playlists.Count);
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
-            loaded.Playlists[new PlaylistKey(userId, seedId)]);
+            loaded.Playlists[new UserSeedKey(userId, seedId)]);
     }
 
     [Fact]
@@ -107,7 +107,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty.WithPlaylist(
-            new PlaylistKey(userId, seedId),
+            new UserSeedKey(userId, seedId),
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId, playlistId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);
@@ -116,7 +116,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId, playlistId),
-            loaded.Playlists[new PlaylistKey(userId, seedId)]);
+            loaded.Playlists[new UserSeedKey(userId, seedId)]);
     }
 
     [Fact]
@@ -141,8 +141,8 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
-            registry.Playlists[new PlaylistKey(userId, seedId)]);
-        Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
+            registry.Playlists[new UserSeedKey(userId, seedId)]);
+        Assert.Null(registry.Playlists[new UserSeedKey(userId, seedId)].PlaylistId);
     }
 
     [Fact]
@@ -166,8 +166,8 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
-            registry.Playlists[new PlaylistKey(userId, seedId)]);
-        Assert.Null(registry.Playlists[new PlaylistKey(userId, seedId)].PlaylistId);
+            registry.Playlists[new UserSeedKey(userId, seedId)]);
+        Assert.Null(registry.Playlists[new UserSeedKey(userId, seedId)].PlaylistId);
     }
 
     [Fact]
@@ -333,7 +333,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Equal(1, registry.Playlists.Count);
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
-            registry.Playlists[new PlaylistKey(userId, seedId)]);
+            registry.Playlists[new UserSeedKey(userId, seedId)]);
         Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Category, "Horror"), registry.Entries[collectionId]);
     }
 
@@ -361,7 +361,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         Assert.Empty(registry.Entries);
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
-            registry.Playlists[new PlaylistKey(userId, seedId)]);
+            registry.Playlists[new UserSeedKey(userId, seedId)]);
     }
 
     [Fact]
@@ -372,7 +372,7 @@ public class ProvenanceRegistryFileTests : IDisposable
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty.WithPlaylist(
-            new PlaylistKey(userId, seedId),
+            new UserSeedKey(userId, seedId),
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
 
         ProvenanceRegistryFile.Save(FilePath(), registry);

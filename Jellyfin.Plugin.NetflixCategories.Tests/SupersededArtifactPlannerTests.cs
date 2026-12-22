@@ -26,7 +26,7 @@ public class SupersededArtifactPlannerTests
 
     private static ProvenanceRegistry RegistryWithPlaylist(Guid userId, Guid seedId, string seedTitle, Guid? playlistId) =>
         ProvenanceRegistry.Empty.WithPlaylist(
-            new PlaylistKey(userId, seedId),
+            new UserSeedKey(userId, seedId),
             new ProvenanceSource(ProvenanceSourceKind.Seed, seedTitle, seedId, userId, playlistId));
 
     // ---- Playlist migration (ticket #50) ----
@@ -47,7 +47,7 @@ public class SupersededArtifactPlannerTests
 
         var deletion = Assert.Single(SupersededArtifactPlanner.PlanPlaylistMigration(registry));
 
-        Assert.Equal(new PlaylistKey(userId, seedId), deletion.Key);
+        Assert.Equal(new UserSeedKey(userId, seedId), deletion.Key);
         Assert.Equal(playlistId, deletion.PlaylistId);
         Assert.Equal(ProvenanceSourceKind.Seed, deletion.Source.Kind);
         Assert.Equal("Severance", deletion.Source.Name);
@@ -79,9 +79,9 @@ public class SupersededArtifactPlannerTests
         var users = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }.OrderBy(user => user).ToArray();
         var (siloSeed, severanceSeed, falloutSeed) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
         var registry = ProvenanceRegistry.Empty
-            .WithPlaylist(new PlaylistKey(users[2], siloSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloSeed, users[2], Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(users[0], severanceSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severanceSeed, users[0], Guid.NewGuid()))
-            .WithPlaylist(new PlaylistKey(users[1], falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, users[1], Guid.NewGuid()));
+            .WithPlaylist(new UserSeedKey(users[2], siloSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloSeed, users[2], Guid.NewGuid()))
+            .WithPlaylist(new UserSeedKey(users[0], severanceSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severanceSeed, users[0], Guid.NewGuid()))
+            .WithPlaylist(new UserSeedKey(users[1], falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, users[1], Guid.NewGuid()));
 
         var deletions = SupersededArtifactPlanner.PlanPlaylistMigration(registry);
 

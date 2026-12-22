@@ -72,13 +72,13 @@ public static class SupersededArtifactPlanner
         ProvenanceRegistry registry,
         IReadOnlyList<RecommendationCollectionPlan> collectionPlans)
     {
-        var planned = new HashSet<PlaylistKey>(
-            collectionPlans.Select(plan => new PlaylistKey(plan.UserId, plan.SeedId)));
+        var planned = new HashSet<UserSeedKey>(
+            collectionPlans.Select(plan => new UserSeedKey(plan.UserId, plan.SeedId)));
 
         return registry.Entries
             .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed
                 && entry.Value.UserId is { } userId
-                && (entry.Value.SeedId is null || !planned.Contains(new PlaylistKey(userId, entry.Value.SeedId.Value))))
+                && (entry.Value.SeedId is null || !planned.Contains(new UserSeedKey(userId, entry.Value.SeedId.Value))))
             .OrderBy(entry => entry.Key)
             .Select(entry => new RecommendationCleanupDeletion(entry.Key, entry.Value))
             .ToList();
