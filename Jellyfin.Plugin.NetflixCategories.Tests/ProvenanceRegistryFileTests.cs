@@ -330,7 +330,7 @@ public class ProvenanceRegistryFileTests : IDisposable
 
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
-        Assert.Equal(1, registry.Playlists.Count);
+        Assert.Single(registry.Playlists);
         Assert.Equal(
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId),
             registry.Playlists[new UserSeedKey(userId, seedId)]);
