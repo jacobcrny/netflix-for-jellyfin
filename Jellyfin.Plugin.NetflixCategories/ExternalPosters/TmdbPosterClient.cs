@@ -8,9 +8,9 @@ namespace Jellyfin.Plugin.NetflixCategories.ExternalPosters;
 /// plugin's optional <c>TmdbApiKey</c> configuration: with no key the caller
 /// skips this client entirely. Resolution order: an exact provider-id lookup
 /// via <c>/find</c> when the Seed carries a provider id — its TMDB id first,
-/// else its IMDb id — otherwise a title+year search (TV first, then movie).
-/// The API key is never logged, and no request URL — which embeds the key — is
-/// ever logged either.
+/// else its IMDb id, else its Tvdb id — otherwise a title+year search (TV
+/// first, then movie). The API key is never logged, and no request URL — which
+/// embeds the key — is ever logged either.
 /// </summary>
 /// <remarks>
 /// Every failure mode — missing key, network error, 4xx/5xx, timeout, unparseable
@@ -34,22 +34,23 @@ internal static class TmdbPosterClient
 
     /// <summary>
     /// Finds a poster for a Seed: an exact <c>/find</c> lookup when a provider
-    /// id is present — the TMDB id first, else the IMDb id — otherwise (or when
-    /// the lookup yields nothing) a title+year search. Returns the poster
-    /// bytes, or null when nothing resolves — the caller then falls through to
-    /// the next source.
+    /// id is present — the TMDB id first, else the IMDb id, else the Tvdb id —
+    /// otherwise (or when the lookup yields nothing) a title+year search.
+    /// Returns the poster bytes, or null when nothing resolves — the caller
+    /// then falls through to the next source.
     /// </summary>
     /// <param name="tmdbProviderId">The Seed's TMDB provider id, read from its library item at write time, or null.</param>
     /// <param name="imdbProviderId">The Seed's IMDb provider id, read from its library item at write time, or null.</param>
+    /// <param name="tvdbProviderId">The Seed's Tvdb provider id, read from its library item at write time, or null.</param>
     /// <param name="seedTitle">The Seed's display name, optionally carrying a "(YYYY)" year suffix.</param>
     /// <param name="apiKey">The configured TMDB API key; never logged.</param>
     /// <param name="cancellationToken">Run cancellation token.</param>
     /// <returns>The poster bytes, or null when no poster resolves.</returns>
-    public static async Task<byte[]?> FindPosterAsync(string? tmdbProviderId, string? imdbProviderId, string seedTitle, string apiKey, CancellationToken cancellationToken)
+    public static async Task<byte[]?> FindPosterAsync(string? tmdbProviderId, string? imdbProviderId, string? tvdbProviderId, string seedTitle, string apiKey, CancellationToken cancellationToken)
     {
         try
         {
-            var posterPath = await FindByProviderIdAsync(tmdbProviderId, imdbProviderId, apiKey, cancellationToken).ConfigureAwait(false);
+            var posterPath = await FindByProviderIdAsync(tmdbProviderId, imdbProviderId, tvdbProviderId, apiKey, cancellationToken).ConfigureAwait(false);
 
             posterPath ??= await SearchByTitleAsync(seedTitle, apiKey, cancellationToken).ConfigureAwait(false);
 
@@ -64,11 +65,12 @@ internal static class TmdbPosterClient
 
     /// <summary>
     /// Exact provider-id lookup: <c>/find/{id}?external_source=…</c>, preferring
-    /// the Seed's TMDB id (TMDB's own identifier) over its IMDb id, and movie
-    /// hits over TV hits. The poster comes from the hit's dedicated images
-    /// endpoint, falling back to the hit's own poster_path projection.
+    /// the Seed's TMDB id (TMDB's own identifier) over its IMDb id, then its
+    /// Tvdb id, and movie hits over TV hits. The poster comes from the hit's
+    /// dedicated images endpoint, falling back to the hit's own poster_path
+    /// projection.
     /// </summary>
-    private static async Task<string?> FindByProviderIdAsync(string? tmdbProviderId, string? imdbProviderId, string apiKey, CancellationToken cancellationToken)
+    private static async Task<string?> FindByProviderIdAsync(string? tmdbProviderId, string? imdbProviderId, string? tvdbProviderId, string apiKey, CancellationToken cancellationToken)
     {
         // The provider ids arrive verbatim from the Seed's library item's
         // ProviderIds, read at write time; map the preferred one to TMDB's
@@ -77,7 +79,9 @@ internal static class TmdbPosterClient
             ? ("tmdb_id", tmdbProviderId)
             : !string.IsNullOrWhiteSpace(imdbProviderId)
                 ? ("imdb_id", imdbProviderId)
-                : ((string?)null, null);
+                : !string.IsNullOrWhiteSpace(tvdbProviderId)
+                    ? ("tvdb_id", tvdbProviderId)
+                    : ((string?)null, null);
         if (providerIdValue is null)
         {
             return null;

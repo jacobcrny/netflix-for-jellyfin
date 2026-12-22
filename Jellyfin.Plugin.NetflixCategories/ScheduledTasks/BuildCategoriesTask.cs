@@ -675,7 +675,8 @@ public class BuildCategoriesTask : IScheduledTask
     /// <item>TMDB, gated on the optional <c>TmdbApiKey</c> configuration — an
     /// exact provider-id lookup, else a title+year search;</item>
     /// <item>Fanart.tv, keyed by the installed Fanart plugin's own personal API
-    /// key (auto-read, best-effort) — looked up by the Seed's IMDb id;</item>
+    /// key (auto-read, best-effort) — looked up by the Seed's Tvdb id, else its
+    /// IMDb id;</item>
     /// <item>the default tile, the last resort.</item>
     /// </list>
     /// Every source materializes into the same <c>seed-{SeedId}.jpg</c> file
@@ -712,7 +713,7 @@ public class BuildCategoriesTask : IScheduledTask
         {
             await _posterMaterializer.MaterializeAsync(
                 collection,
-                Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
+                SeedPosterPath(plan.SeedId),
                 File.ReadAllBytes(seedImage.Path),
                 seedImage.Width,
                 seedImage.Height,
@@ -724,58 +725,70 @@ public class BuildCategoriesTask : IScheduledTask
         // never snapshotted or registered.
         var tmdbProviderId = seed.TryGetProviderId(MetadataProvider.Tmdb, out var tmdbId) ? tmdbId : null;
         var imdbProviderId = seed.TryGetProviderId(MetadataProvider.Imdb, out var imdbId) ? imdbId : null;
+        var tvdbProviderId = seed.TryGetProviderId(MetadataProvider.Tvdb, out var tvdbId) ? tvdbId : null;
 
-        // 2. TMDB, gated on the configured key: no key, no calls.
-        if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey))
+        // One external source, end to end: log the attempt, fetch the poster,
+        // and materialize it when one resolves. True when a poster was applied.
+        async Task<bool> TryMaterializeExternalPosterAsync(
+            string sourceName,
+            Func<Task<byte[]?>> fetchPoster,
+            int width,
+            int height)
         {
-            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from TMDB", collection.Name);
-            var tmdbBytes = await TmdbPosterClient.FindPosterAsync(tmdbProviderId, imdbProviderId, plan.SeedTitle, configuration.TmdbApiKey, cancellationToken).ConfigureAwait(false);
-            if (tmdbBytes is not null)
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from {Source}", collection.Name, sourceName);
+            var poster = await fetchPoster().ConfigureAwait(false);
+            if (poster is null)
             {
-                await _posterMaterializer.MaterializeAsync(
-                    collection,
-                    Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
-                    tmdbBytes,
-                    TmdbPosterClient.PosterWidth,
-                    TmdbPosterClient.PosterHeight,
-                    cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation("Applied the TMDB poster to Recommendation Collection {CollectionName}", collection.Name);
-                return;
+                _logger.LogDebug("{Source} resolved no poster for Recommendation Collection {CollectionName}", sourceName, collection.Name);
+                return false;
             }
 
-            _logger.LogDebug("TMDB resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+            await _posterMaterializer.MaterializeAsync(collection, SeedPosterPath(plan.SeedId), poster, width, height, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Applied the {Source} poster to Recommendation Collection {CollectionName}", sourceName, collection.Name);
+            return true;
+        }
+
+        // 2. TMDB, gated on the configured key: no key, no calls.
+        if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey)
+            && await TryMaterializeExternalPosterAsync(
+                "TMDB",
+                () => TmdbPosterClient.FindPosterAsync(tmdbProviderId, imdbProviderId, tvdbProviderId, plan.SeedTitle, configuration.TmdbApiKey, cancellationToken),
+                TmdbPosterClient.PosterWidth,
+                TmdbPosterClient.PosterHeight).ConfigureAwait(false))
+        {
+            return;
         }
 
         // 3. Fanart.tv, keyed by the installed Fanart plugin's own personal API
-        // key: absent, unreadable, or empty, the source is skipped.
+        // key: absent, unreadable, or empty, the source is skipped. The Fanart
+        // API response carries no image dimensions; the collection's Primary
+        // image is refreshed on the next library scan, so 0x0 is the honest
+        // placeholder.
         var fanartKey = FanartPosterClient.ResolvePersonalApiKey(Path.Combine(_applicationPaths.DataPath, "plugins", "configurations"), _logger);
-        if (fanartKey is not null)
+        if (fanartKey is not null
+            && await TryMaterializeExternalPosterAsync(
+                "Fanart.tv",
+                () => FanartPosterClient.FindPosterAsync(tvdbProviderId, imdbProviderId, fanartKey, _logger, cancellationToken),
+                0,
+                0).ConfigureAwait(false))
         {
-            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from Fanart.tv", collection.Name);
-            var fanartBytes = await FanartPosterClient.FindPosterAsync(imdbProviderId, fanartKey, _logger, cancellationToken).ConfigureAwait(false);
-            if (fanartBytes is not null)
-            {
-                // The Fanart API response carries no image dimensions; the
-                // collection's Primary image is refreshed on the next library
-                // scan, so 0x0 is the honest placeholder.
-                await _posterMaterializer.MaterializeAsync(
-                    collection,
-                    Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
-                    fanartBytes,
-                    0,
-                    0,
-                    cancellationToken).ConfigureAwait(false);
-                _logger.LogInformation("Applied the Fanart.tv poster to Recommendation Collection {CollectionName}", collection.Name);
-                return;
-            }
-
-            _logger.LogDebug("Fanart.tv resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+            return;
         }
 
         // 4. Last resort: the default tile, so every collection stays visually
         // present — never broken.
         _logger.LogInformation("Recommendation Collection {CollectionName}: no poster could be resolved (Seed {SeedId}); applying the default tile", collection.Name, plan.SeedId);
         await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The on-disk path of a Recommendation Collection's materialized Seed
+    /// poster: every poster source writes into the same seed-{SeedId}.jpg file
+    /// under the plugin's data directory.
+    /// </summary>
+    private string SeedPosterPath(Guid seedId)
+    {
+        return Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{seedId}.jpg");
     }
 
     /// <summary>

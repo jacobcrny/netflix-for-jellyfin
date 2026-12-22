@@ -77,12 +77,17 @@ internal static class FanartPosterClient
     }
 
     /// <summary>
-    /// Finds a poster for a Seed from its IMDb provider id: an Imdb id looks up
+    /// Finds a poster for a Seed from its provider ids: a Tvdb id looks up
+    /// <c>/v3/tv/{id}</c> (tvposter), else an Imdb id looks up
     /// <c>/v3/movies/{id}</c> (movieposter). A TMDB id is not a Fanart lookup
     /// key, and a missing provider id has no Fanart v3 fuzzy search — both skip
     /// the source. The first English poster entry wins, else the first entry at
     /// all. Returns the poster bytes, or null when nothing resolves.
     /// </summary>
+    /// <param name="tvdbProviderId">
+    /// The Seed's Tvdb provider id, read from its library item at write time,
+    /// or null.
+    /// </param>
     /// <param name="imdbProviderId">
     /// The Seed's IMDb provider id, read from its library item at write time,
     /// or null — a TMDB-only Seed carries no Fanart lookup key.
@@ -91,7 +96,7 @@ internal static class FanartPosterClient
     /// <param name="logger">Logger for the sanitized rejection warning.</param>
     /// <param name="cancellationToken">Run cancellation token.</param>
     /// <returns>The poster bytes, or null when no poster resolves.</returns>
-    public static async Task<byte[]?> FindPosterAsync(string? imdbProviderId, string apiKey, ILogger logger, CancellationToken cancellationToken)
+    public static async Task<byte[]?> FindPosterAsync(string? tvdbProviderId, string? imdbProviderId, string apiKey, ILogger logger, CancellationToken cancellationToken)
     {
         // Sanitized: never log the key or the request URL.
         void LogRejection(int statusCode)
@@ -104,7 +109,7 @@ internal static class FanartPosterClient
 
         try
         {
-            if (!TryMapProvider(imdbProviderId, out var endpoint, out var posterProperty))
+            if (!TryMapProvider(tvdbProviderId, imdbProviderId, out var endpoint, out var posterProperty))
             {
                 return null;
             }
@@ -162,13 +167,21 @@ internal static class FanartPosterClient
     }
 
     /// <summary>
-    /// Maps the Seed's IMDb provider id to the Fanart v3 endpoint and the
-    /// response property carrying its posters.
+    /// Maps the Seed's provider ids to the Fanart v3 endpoint and the
+    /// response property carrying its posters: a Tvdb id to the TV endpoint,
+    /// else an Imdb id to the movies endpoint.
     /// </summary>
-    private static bool TryMapProvider(string? imdbProviderId, out string endpoint, out string posterProperty)
+    private static bool TryMapProvider(string? tvdbProviderId, string? imdbProviderId, out string endpoint, out string posterProperty)
     {
         endpoint = string.Empty;
         posterProperty = string.Empty;
+
+        if (!string.IsNullOrWhiteSpace(tvdbProviderId))
+        {
+            endpoint = $"tv/{Uri.EscapeDataString(tvdbProviderId)}";
+            posterProperty = "tvposter";
+            return true;
+        }
 
         if (!string.IsNullOrWhiteSpace(imdbProviderId))
         {
@@ -178,7 +191,7 @@ internal static class FanartPosterClient
         }
 
         // A TMDB id is not a Fanart lookup key, and Fanart v3 has no fuzzy
-        // name search: without an IMDb id the source is skipped.
+        // name search: without a Tvdb or IMDb id the source is skipped.
         return false;
     }
 }
