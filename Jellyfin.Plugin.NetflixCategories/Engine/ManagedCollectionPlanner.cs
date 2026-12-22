@@ -172,27 +172,24 @@ public static class ManagedCollectionPlanner
 
     /// <summary>
     /// Plans the legacy migration (ticket #40, ADR 0002): the Seed-sourced
-    /// household Recommendation Collections the run deletes. The registry is
-    /// the sole ownership proof — every <see cref="ProvenanceRegistry.Entries"/>
-    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source and NO owning
-    /// user's id is a legacy household Recommendation Collection (ticket #49:
-    /// an entry carrying a user's id is a user-owned Recommendation Collection —
-    /// a BoxSet this build owns — and is never a migration target; Recommendation
-    /// Playlist entries live in <see cref="ProvenanceRegistry.Playlists"/> and
-    /// are never migration targets either), and unregistered
-    /// collections are hand-made: never targeted, whatever their name. An
-    /// empty registry — which is also what a missing or corrupt state file
-    /// loads as — plans zero deletions: a lost registry leaves old household
-    /// collections untouched forever. The migration runs every run, ungated
-    /// by version and by the orphan-cleanup toggle, and is idempotent: once
-    /// the deletions are applied, re-planning plans nothing.
+    /// household Recommendation Collections the run deletes — the registry
+    /// entries of the <see cref="ProvenanceArtifactKind.LegacyHouseholdCollection"/>
+    /// kind (user-less Seed sources; the taxonomy lives on
+    /// <see cref="ProvenanceSource.ArtifactKind"/>). The registry is the sole
+    /// ownership proof: unregistered collections are hand-made — never
+    /// targeted, whatever their name. An empty registry — which is also what a
+    /// missing or corrupt state file loads as — plans zero deletions: a lost
+    /// registry leaves old household collections untouched forever. The
+    /// migration runs every run, ungated by version and by the orphan-cleanup
+    /// toggle, and is idempotent: once the deletions are applied, re-planning
+    /// plans nothing.
     /// </summary>
-    /// <param name="registry">The provenance registry; only its user-less Seed-sourced collection entries are migration targets.</param>
-    /// <returns>One deletion per registered user-less Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
+    /// <param name="registry">The provenance registry; only its legacy household collection entries are migration targets.</param>
+    /// <returns>One deletion per registered legacy household collection entry, ordered by collection id so repeated runs are stable.</returns>
     public static IReadOnlyList<LegacyCollectionDeletion> PlanLegacyMigration(ProvenanceRegistry registry)
     {
         return registry.Entries
-            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed && entry.Value.UserId is null)
+            .Where(entry => entry.Value.ArtifactKind == ProvenanceArtifactKind.LegacyHouseholdCollection)
             .OrderBy(entry => entry.Key)
             .Select(entry => new LegacyCollectionDeletion(entry.Key, entry.Value))
             .ToList();

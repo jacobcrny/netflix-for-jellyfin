@@ -16,6 +16,40 @@ public enum ProvenanceSourceKind
 }
 
 /// <summary>
+/// The artifact kind of a <see cref="ProvenanceSource">ProvenanceSource</see>,
+/// derived in memory from its fields — the one place the four-way artifact-kind
+/// taxonomy is stated, so no planner or adapter re-derives it ad hoc:
+/// <list type="bullet">
+/// <item><see cref="ManagedCollection"/> — a Managed Collection mirroring a
+/// configured Category (a Category source);</item>
+/// <item><see cref="LegacyHouseholdCollection"/> — the 1.x-era household
+/// Recommendation Collection the registry still owns: a Seed source with no
+/// owning user;</item>
+/// <item><see cref="UserOwnedArtifact"/> — a Seed source with an owning user:
+/// either a user-owned Recommendation Collection (registered under
+/// <see cref="ProvenanceRegistry.Entries"/>) or a playlist-era Recommendation
+/// Playlist (registered under <see cref="ProvenanceRegistry.Playlists"/>).
+/// Which of the two the source is is decided by the map that holds it — the
+/// fields alone cannot tell the two collection kinds apart, and the
+/// registry file (ADR 0004: no schema changes) records no more.</item>
+/// </list>
+/// </summary>
+public enum ProvenanceArtifactKind
+{
+    /// <summary>A Managed Collection mirroring a configured Category.</summary>
+    ManagedCollection,
+
+    /// <summary>A legacy household Recommendation Collection: Seed-sourced,
+    /// no owning user.</summary>
+    LegacyHouseholdCollection,
+
+    /// <summary>A user-owned artifact: a user-owned Recommendation Collection
+    /// or a playlist-era Recommendation Playlist — decided by the registry map
+    /// holding the source, not by its fields.</summary>
+    UserOwnedArtifact,
+}
+
+/// <summary>
 /// The provenance of a plugin-owned artifact — a Managed Collection, a
 /// Recommendation Collection (BoxSet), or a playlist-era Recommendation
 /// Playlist: what it derives from, and for the user-scoped kinds, the user who
@@ -31,13 +65,29 @@ public enum ProvenanceSourceKind
 public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Guid? SeedId = null, Guid? UserId = null, Guid? PlaylistId = null)
 {
     /// <summary>
-    /// Whether this source identifies a playlist-era Recommendation Playlist —
-    /// a Seed source with an owning user. A user-owned Recommendation
-    /// Collection entry (ticket #49) satisfies the same predicate; the
-    /// predicate is consulted only by <see cref="ProvenanceRegistry.WithPlaylist"/>'s
-    /// ownership guard, never to tell the two collection kinds apart.
+    /// The artifact kind of this source — the in-memory discriminator for the
+    /// four-way taxonomy (see <see cref="ProvenanceArtifactKind"/>): a
+    /// Category source is a Managed Collection, a user-less Seed source is a
+    /// legacy household Recommendation Collection, and a Seed source with an
+    /// owning user is a user-owned artifact. In-memory only: the registry file
+    /// keeps no artifact-kind field (ADR 0004: no schema changes).
     /// </summary>
-    public bool IsPlaylist => Kind == ProvenanceSourceKind.Seed && UserId.HasValue;
+    public ProvenanceArtifactKind ArtifactKind =>
+        Kind == ProvenanceSourceKind.Category
+            ? ProvenanceArtifactKind.ManagedCollection
+            : UserId.HasValue
+                ? ProvenanceArtifactKind.UserOwnedArtifact
+                : ProvenanceArtifactKind.LegacyHouseholdCollection;
+
+    /// <summary>
+    /// Whether this source is a user-owned artifact — a Seed source with an
+    /// owning user, so either a user-owned Recommendation Collection entry or
+    /// a playlist-era Recommendation Playlist entry. Consulted by
+    /// <see cref="ProvenanceRegistry.WithPlaylist"/>'s ownership guard, which
+    /// requires a Seed source carrying the key's ids; it never tells the two
+    /// collection kinds apart — the registry map holding the entry does.
+    /// </summary>
+    public bool IsUserOwnedArtifact => ArtifactKind == ProvenanceArtifactKind.UserOwnedArtifact;
 
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,

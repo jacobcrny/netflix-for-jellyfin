@@ -108,7 +108,7 @@ public sealed record ProvenanceRegistry
     /// <returns>A new registry containing the updated entry.</returns>
     public ProvenanceRegistry WithPlaylist(UserSeedKey key, ProvenanceSource source)
     {
-        if (!source.IsPlaylist || source.UserId != key.UserId || source.SeedId != key.SeedId)
+        if (!source.IsUserOwnedArtifact || source.UserId != key.UserId || source.SeedId != key.SeedId)
         {
             throw new ArgumentException(
                 $"Playlist key ({key.UserId}, {key.SeedId}) requires a Seed source carrying that key's user and Seed ids: the state file persists the source's own id fields and a load rebuilds the key from them, so a mismatched source would be silently re-keyed on the next load.");

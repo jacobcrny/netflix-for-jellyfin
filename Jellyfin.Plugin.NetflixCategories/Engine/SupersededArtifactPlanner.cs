@@ -57,15 +57,13 @@ public static class SupersededArtifactPlanner
     /// the user-owned Recommendation Collection BoxSets whose (user, seed) is
     /// not in the current plan — a genre-deduplication loser, or a gone Seed
     /// with no frozen-gone semantics. The registry is the sole ownership proof:
-    /// only <see cref="ProvenanceRegistry.Entries"/> entries with a Seed
-    /// source and an owning user are targeted, and only when their key is not
-    /// planned — collections still in the plan belong to the #49 path,
-    /// Category entries to the <see cref="ManagedCollectionPlanner"/>, and
-    /// user-less Seed entries to
-    /// <see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>. Keys are
+    /// only <see cref="ProvenanceRegistry.Entries"/> entries of the
+    /// <see cref="ProvenanceArtifactKind.UserOwnedArtifact"/> kind with an
+    /// owning user are targeted, and only when their key is not planned —
+    /// collections still in the plan belong to the #49 path. Keys are
     /// (user, seed), not names: a renamed Seed still matches its key.
     /// </summary>
-    /// <param name="registry">The provenance registry; only its user-owned Seed-sourced collection entries are candidates.</param>
+    /// <param name="registry">The provenance registry; only its user-owned collection entries are candidates.</param>
     /// <param name="collectionPlans">The current Recommendation Collection plans from the <see cref="RecommendationPlanner"/>; their (user, seed) pairs are the planned set.</param>
     /// <returns>One deletion per registered out-of-plan collection, ordered by collection id so repeated runs are stable.</returns>
     public static IReadOnlyList<RecommendationCleanupDeletion> PlanCollectionCleanup(
@@ -76,7 +74,7 @@ public static class SupersededArtifactPlanner
             collectionPlans.Select(plan => new UserSeedKey(plan.UserId, plan.SeedId)));
 
         return registry.Entries
-            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed
+            .Where(entry => entry.Value.ArtifactKind == ProvenanceArtifactKind.UserOwnedArtifact
                 && entry.Value.UserId is { } userId
                 && (entry.Value.SeedId is null || !planned.Contains(new UserSeedKey(userId, entry.Value.SeedId.Value))))
             .OrderBy(entry => entry.Key)

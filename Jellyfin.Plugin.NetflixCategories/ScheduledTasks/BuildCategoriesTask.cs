@@ -635,8 +635,10 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <summary>
     /// Finds the BoxSet the registry proves the plugin owns for a plan's
-    /// (user, seed) pair: a Seed-sourced collection entry carrying the pair's
-    /// user id and Seed id whose BoxSet still exists in the run's snapshot.
+    /// (user, seed) pair: a user-owned collection entry
+    /// (<see cref="ProvenanceArtifactKind.UserOwnedArtifact"/>) carrying the
+    /// pair's user id and Seed id — matched explicitly, since the discriminator
+    /// only narrows the kind — whose BoxSet still exists in the run's snapshot.
     /// Entries are scanned in collection-id order so repeated runs pick the
     /// same BoxSet when several entries match; a stale entry (registered,
     /// BoxSet gone) yields no match, so the plan falls through to creation and
@@ -651,7 +653,7 @@ public class BuildCategoriesTask : IScheduledTask
     {
         foreach (var (collectionId, source) in registry.Entries.OrderBy(entry => entry.Key))
         {
-            if (source.Kind != ProvenanceSourceKind.Seed
+            if (source.ArtifactKind != ProvenanceArtifactKind.UserOwnedArtifact
                 || source.UserId != plan.UserId
                 || source.SeedId != plan.SeedId)
             {
