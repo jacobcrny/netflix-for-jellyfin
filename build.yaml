@@ -1,7 +1,7 @@
 name: "Netflix Categories"
 guid: "f5ea0a45-7a8b-4ec2-91d9-4b0ac1fb9656"
 imageUrl: ""
-version: 3.0.0.0
+version: 3.1.0.0
 targetAbi: "12.4.0.0"
 framework: "net10.0"
 overview: "Netflix-like category collections for Jellyfin"
@@ -14,7 +14,8 @@ owner: "jacobcrny"
 artifacts:
   - "Jellyfin.Plugin.NetflixCategories.dll"
 changelog: |-
-  - Replaces household "Because You Watched" collections with per-user Recommendation Playlists
-  - Removes legacy household recommendation collections left by earlier versions on the first run
-  - Drops the unused TMDB/Fanart poster chain and the TmdbApiKey setting
-  - Skips Nameless Items so they never become Seeds or Recommendation Playlist members
+  - Replaces per-user Recommendation Playlists with household-visible Recommendation Collections: BoxSets named "{User} — Because You Watched {SeedTitle}", one per Genre Group per user
+  - Collections carry whole works only, capped at 8 members — a series is one tile, never a wall of episodes
+  - Deletes registry-owned playlist-era Recommendation Playlists on the first run after upgrading; hand-made playlists are never touched
+  - Revives the TMDB/Fanart.tv poster chain behind the optional TmdbApiKey setting (dropped in 3.0.0)
+  - Renames a user's Collections in place when their display name changes
