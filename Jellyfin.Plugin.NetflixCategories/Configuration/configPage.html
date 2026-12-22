@@ -9,6 +9,7 @@
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="MaxItemsPerCategory" label="Max items per category" />
+          <div class="fieldDescription">Governs Managed Collections only — Recommendation Collections carry their own fixed member cap.</div>
         </div>
 
         <label class="checkboxContainer">
@@ -28,7 +29,7 @@
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="RecommendationSeedCount" label="Recommendation seeds" />
-          <div class="fieldDescription">How many of each user's recently User-Watched items seed that user's "Because You Watched" Recommendation Collections. Per user, Seeds are chosen by the number of Qualifying Results they ground — items that user has not User-Watched, similar, highly rated — most first, not by recency alone.</div>
+          <div class="fieldDescription">The cap on distinct genres each user's "Because You Watched" Recommendation Collections span — one Collection per genre, named after that genre's best-ranked Seed. Seeds are chosen by the number of Qualifying Results they ground — items that user has not User-Watched, similar, highly rated — most first, not by recency alone.</div>
         </div>
 
         <div class="inputContainer">
