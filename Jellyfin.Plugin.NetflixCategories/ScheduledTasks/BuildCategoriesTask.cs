@@ -4,6 +4,7 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.NetflixCategories.Configuration;
 using Jellyfin.Plugin.NetflixCategories.Engine;
+using Jellyfin.Plugin.NetflixCategories.ExternalPosters;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -501,7 +502,7 @@ public class BuildCategoriesTask : IScheduledTask
             // so an order-sensitive comparison would churn forever, and the
             // member cap only holds if stale members are removed.
             await SynchronizeCollectionAsync(collection, plan.MemberIds, removeStale: true).ConfigureAwait(false);
-            await EnsureRecommendationPosterAsync(collection, plan.SeedId, cancellationToken).ConfigureAwait(false);
+            await EnsureRecommendationPosterAsync(collection, plan, context.Configuration, cancellationToken).ConfigureAwait(false);
 
             return (registry.With(collection.Id, source), false);
         }
@@ -517,7 +518,7 @@ public class BuildCategoriesTask : IScheduledTask
         // sees its registration as live.
         context.BoxesetsById[created.Id] = created;
         _logger.LogInformation("Created Recommendation Collection {CollectionName} for user {UserId} with {ItemCount} items", plan.CollectionName, plan.UserId, plan.MemberIds.Count);
-        await EnsureRecommendationPosterAsync(created, plan.SeedId, cancellationToken).ConfigureAwait(false);
+        await EnsureRecommendationPosterAsync(created, plan, context.Configuration, cancellationToken).ConfigureAwait(false);
 
         return (registry.With(created.Id, source), true);
     }
@@ -557,21 +558,51 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Ensures a Recommendation Collection's poster: the Seed's own Primary
-    /// image when it resolves to a local file, else the default tile — both
-    /// routed through the one poster materialization path
-    /// (<see cref="PosterMaterializer"/>), idempotent by content. Run on
-    /// creation and on every keep: a Seed that gains a local poster later
-    /// self-heals on a subsequent run. The TMDB/Fanart external chain stays
-    /// removed (ticket #41); restoring it is a later ticket.
+    /// Ensures a Recommendation Collection's poster, trying sources in order
+    /// until one resolves:
+    /// <list type="number">
+    /// <item>the Seed's own Primary image, when it resolves to a local file;</item>
+    /// <item>TMDB, gated on the optional <c>TmdbApiKey</c> configuration — an
+    /// exact provider-id lookup, else a title+year search;</item>
+    /// <item>Fanart.tv, keyed by the installed Fanart plugin's own personal API
+    /// key (auto-read, best-effort) — looked up by the Seed's IMDb id;</item>
+    /// <item>the default tile, the last resort.</item>
+    /// </list>
+    /// Every source materializes into the same <c>seed-{SeedId}.jpg</c> file
+    /// through the one poster materialization path (<see cref="PosterMaterializer"/>),
+    /// idempotent by content, so steady-state runs do no work and a local Seed
+    /// poster that appears later wins over an external one. Run on creation and
+    /// on every keep: a Seed that gains a local poster later self-heals on a
+    /// subsequent run. The Seed item is read once here and its provider ids are
+    /// consumed at write time — no snapshot or registry plumbing — which is
+    /// sound because reconciliation deletes a collection whose Seed is gone
+    /// rather than freezing it; a gone Seed needs no chain handling beyond
+    /// falling through safely to the default tile. API keys and request URLs —
+    /// which embed the keys — are never logged.
     /// </summary>
-    private async Task EnsureRecommendationPosterAsync(BoxSet collection, Guid seedId, CancellationToken cancellationToken)
+    private async Task EnsureRecommendationPosterAsync(
+        BoxSet collection,
+        RecommendationCollectionPlan plan,
+        PluginConfiguration configuration,
+        CancellationToken cancellationToken)
     {
-        if (ResolveSeedImage(seedId) is { } seedImage)
+        var seed = _libraryManager.GetItemById(plan.SeedId);
+        if (seed is null)
+        {
+            // The Seed is gone: reconciliation deletes the collection on a
+            // later run, so no external lookup is worth its API calls — fall
+            // through safely to the default tile.
+            _logger.LogDebug("Seed {SeedId} no longer exists in the library", plan.SeedId);
+            await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // 1. The Seed's own poster, when it resolves to a local file.
+        if (ResolveSeedImage(seed) is { } seedImage)
         {
             await _posterMaterializer.MaterializeAsync(
                 collection,
-                Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{seedId}.jpg"),
+                Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
                 File.ReadAllBytes(seedImage.Path),
                 seedImage.Width,
                 seedImage.Height,
@@ -579,31 +610,78 @@ public class BuildCategoriesTask : IScheduledTask
             return;
         }
 
+        // Provider ids are read at write time from the Seed's library item —
+        // never snapshotted or registered.
+        var tmdbProviderId = seed.TryGetProviderId(MetadataProvider.Tmdb, out var tmdbId) ? tmdbId : null;
+        var imdbProviderId = seed.TryGetProviderId(MetadataProvider.Imdb, out var imdbId) ? imdbId : null;
+
+        // 2. TMDB, gated on the configured key: no key, no calls.
+        if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey))
+        {
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from TMDB", collection.Name);
+            var tmdbBytes = await TmdbPosterClient.FindPosterAsync(tmdbProviderId, imdbProviderId, plan.SeedTitle, configuration.TmdbApiKey, cancellationToken).ConfigureAwait(false);
+            if (tmdbBytes is not null)
+            {
+                await _posterMaterializer.MaterializeAsync(
+                    collection,
+                    Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
+                    tmdbBytes,
+                    TmdbPosterClient.PosterWidth,
+                    TmdbPosterClient.PosterHeight,
+                    cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation("Applied the TMDB poster to Recommendation Collection {CollectionName}", collection.Name);
+                return;
+            }
+
+            _logger.LogDebug("TMDB resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+        }
+
+        // 3. Fanart.tv, keyed by the installed Fanart plugin's own personal API
+        // key: absent, unreadable, or empty, the source is skipped.
+        var fanartKey = FanartPosterClient.ResolvePersonalApiKey(Path.Combine(_applicationPaths.DataPath, "plugins", "configurations"), _logger);
+        if (fanartKey is not null)
+        {
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from Fanart.tv", collection.Name);
+            var fanartBytes = await FanartPosterClient.FindPosterAsync(imdbProviderId, fanartKey, _logger, cancellationToken).ConfigureAwait(false);
+            if (fanartBytes is not null)
+            {
+                // The Fanart API response carries no image dimensions; the
+                // collection's Primary image is refreshed on the next library
+                // scan, so 0x0 is the honest placeholder.
+                await _posterMaterializer.MaterializeAsync(
+                    collection,
+                    Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{plan.SeedId}.jpg"),
+                    fanartBytes,
+                    0,
+                    0,
+                    cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation("Applied the Fanart.tv poster to Recommendation Collection {CollectionName}", collection.Name);
+                return;
+            }
+
+            _logger.LogDebug("Fanart.tv resolved no poster for Recommendation Collection {CollectionName}", collection.Name);
+        }
+
+        // 4. Last resort: the default tile, so every collection stays visually
+        // present — never broken.
+        _logger.LogInformation("Recommendation Collection {CollectionName}: no poster could be resolved (Seed {SeedId}); applying the default tile", collection.Name, plan.SeedId);
         await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>
-    /// Resolves a Seed's Primary image to a local file that exists on disk: the
-    /// Seed item must still be in the library, and a remote-only or missing
-    /// image does not resolve. Null when the Seed is gone or its poster is not
-    /// locally usable.
+    /// Resolves a Seed's Primary image to a local file that exists on disk: a
+    /// remote-only or missing image does not resolve. Null when the poster is
+    /// not locally usable.
     /// </summary>
-    private ItemImageInfo? ResolveSeedImage(Guid seedId)
+    private ItemImageInfo? ResolveSeedImage(BaseItem seed)
     {
-        var seed = _libraryManager.GetItemById(seedId);
-        if (seed is null)
-        {
-            _logger.LogDebug("Seed {SeedId} no longer exists in the library", seedId);
-            return null;
-        }
-
         var imageInfo = seed.GetImageInfo(ImageType.Primary, 0);
         if (imageInfo is not null && !string.IsNullOrWhiteSpace(imageInfo.Path) && File.Exists(imageInfo.Path))
         {
             return imageInfo;
         }
 
-        _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", seedId, imageInfo?.Path ?? "none");
+        _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", seed.Id, imageInfo?.Path ?? "none");
         return null;
     }
     /// <summary>
