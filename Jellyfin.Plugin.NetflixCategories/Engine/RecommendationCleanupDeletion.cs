@@ -5,7 +5,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// delete: a registry-proven, user-owned entry whose (user, seed) fell out of
 /// the current plan — a genre-deduplication loser, or a gone Seed with no
 /// frozen-gone semantics — as planned by
-/// <see cref="PlaylistReconciliationPlanner.PlanCollectionCleanup"/>. The plan
+/// <see cref="SupersededArtifactPlanner.PlanCollectionCleanup"/>. The plan
 /// is pure data — applying it (deleting the collection and dropping its
 /// registry entry) is the adapter's job.
 /// </summary>

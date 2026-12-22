@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// deterministic ordering. Pure records only — no Jellyfin types or mocks are
 /// involved.
 /// </summary>
-public class PlaylistReconciliationPlannerTests
+public class SupersededArtifactPlannerTests
 {
     private static RecommendationCollectionPlan CollectionPlan(
         Guid userId,
@@ -45,7 +45,7 @@ public class PlaylistReconciliationPlannerTests
         var playlistId = Guid.NewGuid();
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanPlaylistMigration(registry));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanPlaylistMigration(registry));
 
         Assert.Equal(new PlaylistKey(userId, seedId), deletion.Key);
         Assert.Equal(playlistId, deletion.PlaylistId);
@@ -65,7 +65,7 @@ public class PlaylistReconciliationPlannerTests
         var userId = Guid.NewGuid();
         var registry = RegistryWithPlaylist(userId, Guid.NewGuid(), "Severance", null);
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanPlaylistMigration(registry));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanPlaylistMigration(registry));
 
         Assert.Null(deletion.PlaylistId);
         Assert.Equal(userId, deletion.Key.UserId);
@@ -83,7 +83,7 @@ public class PlaylistReconciliationPlannerTests
             .WithPlaylist(new PlaylistKey(users[0], severanceSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severanceSeed, users[0], Guid.NewGuid()))
             .WithPlaylist(new PlaylistKey(users[1], falloutSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", falloutSeed, users[1], Guid.NewGuid()));
 
-        var deletions = PlaylistReconciliationPlanner.PlanPlaylistMigration(registry);
+        var deletions = SupersededArtifactPlanner.PlanPlaylistMigration(registry);
 
         Assert.Equal(3, deletions.Count);
         Assert.Equal(users[0], deletions[0].Key.UserId);
@@ -99,7 +99,7 @@ public class PlaylistReconciliationPlannerTests
     {
         // An empty registry owns no playlists: a lost or first-run registry
         // leaves every playlist — hand-made or orphaned — untouched.
-        Assert.Empty(PlaylistReconciliationPlanner.PlanPlaylistMigration(ProvenanceRegistry.Empty));
+        Assert.Empty(SupersededArtifactPlanner.PlanPlaylistMigration(ProvenanceRegistry.Empty));
     }
 
     // ---- Recommendation Collection cleanup (ticket #50) ----
@@ -117,7 +117,7 @@ public class PlaylistReconciliationPlannerTests
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), userId));
         var plan = CollectionPlan(userId, Guid.NewGuid(), "Silo");
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, [plan]));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanCollectionCleanup(registry, [plan]));
 
         Assert.Equal(collectionId, deletion.CollectionId);
         Assert.Equal(userId, deletion.Source.UserId);
@@ -136,7 +136,7 @@ public class PlaylistReconciliationPlannerTests
             collectionId,
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), userId));
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, []));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanCollectionCleanup(registry, []));
 
         Assert.Equal(collectionId, deletion.CollectionId);
     }
@@ -153,7 +153,7 @@ public class PlaylistReconciliationPlannerTests
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, userId));
         var plan = CollectionPlan(userId, seedId, "Severance");
 
-        Assert.Empty(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, [plan]));
+        Assert.Empty(SupersededArtifactPlanner.PlanCollectionCleanup(registry, [plan]));
     }
 
     [Fact]
@@ -169,7 +169,7 @@ public class PlaylistReconciliationPlannerTests
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance (old title)", seedId, userId));
         var plan = CollectionPlan(userId, seedId, "Severance");
 
-        Assert.Empty(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, [plan]));
+        Assert.Empty(SupersededArtifactPlanner.PlanCollectionCleanup(registry, [plan]));
     }
 
     [Fact]
@@ -186,7 +186,7 @@ public class PlaylistReconciliationPlannerTests
             new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), userId));
         var plan = CollectionPlan(userId, Guid.NewGuid(), "Severance");
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, [plan]));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanCollectionCleanup(registry, [plan]));
 
         Assert.Equal(collectionId, deletion.CollectionId);
     }
@@ -202,7 +202,7 @@ public class PlaylistReconciliationPlannerTests
             .With(Guid.NewGuid(), new ProvenanceSource(ProvenanceSourceKind.Category, "Movies"))
             .With(Guid.NewGuid(), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance"));
 
-        Assert.Empty(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, []));
+        Assert.Empty(SupersededArtifactPlanner.PlanCollectionCleanup(registry, []));
     }
 
     [Fact]
@@ -218,7 +218,7 @@ public class PlaylistReconciliationPlannerTests
             .With(Guid.NewGuid(), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId, bob));
         var bobPlan = CollectionPlan(bob, seedId, "Severance");
 
-        var deletion = Assert.Single(PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, [bobPlan]));
+        var deletion = Assert.Single(SupersededArtifactPlanner.PlanCollectionCleanup(registry, [bobPlan]));
 
         Assert.Equal(alice, deletion.Source.UserId);
     }
@@ -235,7 +235,7 @@ public class PlaylistReconciliationPlannerTests
             .With(ids[0], new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", Guid.NewGuid(), userId))
             .With(ids[1], new ProvenanceSource(ProvenanceSourceKind.Seed, "Fallout", Guid.NewGuid(), userId));
 
-        var deletions = PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, []);
+        var deletions = SupersededArtifactPlanner.PlanCollectionCleanup(registry, []);
 
         Assert.Equal(3, deletions.Count);
         Assert.Equal(ids[0], deletions[0].CollectionId);
@@ -246,6 +246,6 @@ public class PlaylistReconciliationPlannerTests
     [Fact]
     public void PlanCollectionCleanup_PlansNothingForAnEmptyRegistry()
     {
-        Assert.Empty(PlaylistReconciliationPlanner.PlanCollectionCleanup(ProvenanceRegistry.Empty, []));
+        Assert.Empty(SupersededArtifactPlanner.PlanCollectionCleanup(ProvenanceRegistry.Empty, []));
     }
 }

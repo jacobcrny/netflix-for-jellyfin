@@ -3,7 +3,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <summary>
 /// One playlist-era Recommendation Playlist for the ticket #50 migration to
 /// delete: a registry-proven entry of <see cref="ProvenanceRegistry.Playlists"/>,
-/// as planned by <see cref="PlaylistReconciliationPlanner.PlanPlaylistMigration"/>.
+/// as planned by <see cref="SupersededArtifactPlanner.PlanPlaylistMigration"/>.
 /// Playlists are superseded by Recommendation Collections (ADR 0004), so every
 /// registered playlist is deleted and its registry entry dropped. The plan is
 /// pure data — applying it (deleting the playlist and dropping its registry

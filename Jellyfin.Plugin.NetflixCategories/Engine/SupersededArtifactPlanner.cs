@@ -1,12 +1,12 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// Pure migration and cleanup planner for the playlist-era artifacts: given
-/// the <see cref="ProvenanceRegistry"/> and the current per-user plans from
-/// the <see cref="RecommendationPlanner"/>, it plans the deletions that
-/// finish the playlist → Recommendation Collections migration (ticket #50,
-/// ADR 0004) — <see cref="PlanPlaylistMigration"/> deletes every registered
-/// playlist-era Recommendation Playlist, and
+/// Pure planner for the registered artifacts the current design no longer
+/// plans: given the <see cref="ProvenanceRegistry"/> and the current per-user
+/// plans from the <see cref="RecommendationPlanner"/>, it plans the deletions
+/// of the superseded artifacts (ticket #50, ADR 0004) —
+/// <see cref="PlanPlaylistMigration"/> deletes every registered playlist-era
+/// Recommendation Playlist (superseded by Recommendation Collections), and
 /// <see cref="PlanCollectionCleanup"/> deletes the registered user-owned
 /// Recommendation Collections that fell out of the current plan. Its
 /// signatures contain no Jellyfin types.
@@ -26,7 +26,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// order, whatever order the registry enumerates in.
 /// </para>
 /// </remarks>
-public static class PlaylistReconciliationPlanner
+public static class SupersededArtifactPlanner
 {
     /// <summary>
     /// Plans the playlist-era migration (ticket #50, ADR 0004): the

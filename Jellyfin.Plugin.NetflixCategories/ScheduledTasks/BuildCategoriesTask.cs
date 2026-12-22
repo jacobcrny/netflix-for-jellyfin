@@ -27,9 +27,9 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 /// cleanup (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>:
 /// registered user-less Seed-sourced household Recommendation Collections are
 /// deleted and their registry entries dropped;
-/// <see cref="PlaylistReconciliationPlanner.PlanPlaylistMigration"/>: the
+/// <see cref="SupersededArtifactPlanner.PlanPlaylistMigration"/>: the
 /// playlist-era Recommendation Playlists are deleted as superseded artifacts;
-/// <see cref="PlaylistReconciliationPlanner.PlanCollectionCleanup"/>: the
+/// <see cref="SupersededArtifactPlanner.PlanCollectionCleanup"/>: the
 /// out-of-plan Recommendation Collections are deleted), and applies the plans
 /// through the Jellyfin APIs. The plans carry the lifecycle decisions — sync,
 /// freeze, and the deletions — so the adapter executes them and decides
@@ -192,7 +192,7 @@ public class BuildCategoriesTask : IScheduledTask
         // playlists are invisible. Planned against the same pre-application
         // registry as everything above; ungated like the legacy migration —
         // a superseded artifact is superseded regardless of the toggle.
-        var playlistMigrations = PlaylistReconciliationPlanner.PlanPlaylistMigration(registry);
+        var playlistMigrations = SupersededArtifactPlanner.PlanPlaylistMigration(registry);
 
         // Out-of-plan cleanup (ticket #50): the registered user-owned
         // Recommendation Collections whose (user, seed) fell out of the
@@ -201,7 +201,7 @@ public class BuildCategoriesTask : IScheduledTask
         // with recommendations off the plan is empty, and an ungated cleanup
         // would delete every registered collection.
         IReadOnlyList<RecommendationCleanupDeletion> recommendationCleanups = recommendationsEnabled
-            ? PlaylistReconciliationPlanner.PlanCollectionCleanup(registry, collectionPlans)
+            ? SupersededArtifactPlanner.PlanCollectionCleanup(registry, collectionPlans)
             : [];
 
         // One progress accounting across all phases: every applied action —

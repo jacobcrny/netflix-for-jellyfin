@@ -44,7 +44,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <para>
 /// The planner is Categories-only (ticket #39): Recommendation Collections moved
 /// to per-user Recommendation Playlists, planned and reconciled by
-/// <see cref="RecommendationPlanner"/> and <see cref="PlaylistReconciliationPlanner"/>.
+/// <see cref="RecommendationPlanner"/> and <see cref="SupersededArtifactPlanner"/>.
 /// Registered Seed-sourced collections — legacy household artifacts — get no
 /// lifecycle plan of any kind: no Keep, no Delete, no Create.
 /// <see cref="PlanLegacyMigration"/> plans their removal (ticket #40), and the
