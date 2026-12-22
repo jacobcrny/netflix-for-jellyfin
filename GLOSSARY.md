@@ -49,7 +49,7 @@ For one user, the set of that user's **Seeds** sharing one genre — the first g
 _Avoid_: genre row, genre feed
 
 **Recommendation Collection**:
-A household-visible Jellyfin collection (BoxSet) owned by the plugin, named "{User} — Because You Watched {SeedTitle}" after the best-ranked **Seed** of one of that user's **Genre Groups**, whose members are the **Qualifying Results** that Seed grounds for that user, ranked by similarity, at most 8 of them. One Genre Group yields exactly one Recommendation Collection; a Seed with no Qualifying Results gets none. The username prefix restores attribution that per-user privacy no longer provides.
+A household-visible Jellyfin collection (BoxSet) owned by the plugin, named "{User} — Because You Watched {SeedTitle}" after the best-ranked **Seed** of one of that user's **Genre Groups**, whose members are the **Qualifying Results** that Seed grounds for that user, ranked by similarity, at most 8 of them. When the user has no display name, the name is "Because You Watched {SeedTitle}" without the "{User} — " prefix. One Genre Group yields exactly one Recommendation Collection; a Seed with no Qualifying Results gets none. The username prefix restores attribution that per-user privacy no longer provides.
 _Avoid_: playlist, row, "for you" row, user collection
 
 **Qualifying Result**:
