@@ -1,20 +1,23 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// The (user, seed) key of a Recommendation Playlist entry in the provenance
-/// registry: one playlist per user per Seed, so the same title seeds separate
-/// playlists for different users.
+/// The (user, seed) key of a user-owned, Seed-sourced artifact: the registry
+/// keys its playlist-era Recommendation Playlist entries by it — one playlist
+/// per user per Seed, so the same title seeds separate playlists for different
+/// users — and the out-of-plan cleanup identifies its Recommendation
+/// Collection plans and registry entries by the same pair.
 /// </summary>
-/// <param name="UserId">The id of the user who owns the playlist.</param>
-/// <param name="SeedId">The id of the Seed item grounding the playlist.</param>
-public readonly record struct PlaylistKey(Guid UserId, Guid SeedId);
+/// <param name="UserId">The id of the user who owns the artifact.</param>
+/// <param name="SeedId">The id of the Seed item grounding the artifact.</param>
+public readonly record struct UserSeedKey(Guid UserId, Guid SeedId);
 
 /// <summary>
 /// The provenance registry: the plugin's only ownership mechanism. Maps each
-/// plugin-owned artifact — a Managed Collection or a Recommendation Playlist —
-/// to the <see cref="ProvenanceSource"/> it is derived from: Managed
-/// Collections under the collection's id (<see cref="Entries"/>), Recommendation
-/// Playlists under their (user, seed) key (<see cref="Playlists"/>). Persisted
+/// plugin-owned artifact — a Managed Collection or a playlist-era
+/// Recommendation Playlist — to the <see cref="ProvenanceSource"/> it is
+/// derived from: Managed Collections under the collection's id
+/// (<see cref="Entries"/>), playlist-era Recommendation Playlists under their
+/// (user, seed) key (<see cref="Playlists"/>). Persisted
 /// as a small JSON state file (see <see cref="ProvenanceRegistryFile"/>);
 /// a missing or corrupt file loads as <see cref="Empty"/>, which the
 /// <see cref="ManagedCollectionPlanner"/> treats as the first 2.0 run.
@@ -27,7 +30,7 @@ public sealed record ProvenanceRegistry
     /// </summary>
     public static readonly ProvenanceRegistry Empty = new(
         new Dictionary<Guid, ProvenanceSource>(),
-        new Dictionary<PlaylistKey, ProvenanceSource>());
+        new Dictionary<UserSeedKey, ProvenanceSource>());
 
     /// <summary>
     /// Initializes the registry with the given collection entries and,
@@ -37,10 +40,10 @@ public sealed record ProvenanceRegistry
     /// <param name="playlists">The registered Recommendation Playlists, keyed by (user, seed); null or omitted for none.</param>
     public ProvenanceRegistry(
         IReadOnlyDictionary<Guid, ProvenanceSource> entries,
-        IReadOnlyDictionary<PlaylistKey, ProvenanceSource>? playlists = null)
+        IReadOnlyDictionary<UserSeedKey, ProvenanceSource>? playlists = null)
     {
         Entries = entries;
-        Playlists = playlists ?? new Dictionary<PlaylistKey, ProvenanceSource>();
+        Playlists = playlists ?? new Dictionary<UserSeedKey, ProvenanceSource>();
     }
 
     /// <summary>
@@ -49,9 +52,11 @@ public sealed record ProvenanceRegistry
     public IReadOnlyDictionary<Guid, ProvenanceSource> Entries { get; }
 
     /// <summary>
-    /// Gets the registered Recommendation Playlists, keyed by (user, seed).
+    /// Gets the registered playlist-era Recommendation Playlists, keyed by
+    /// (user, seed) — the playlist → Recommendation Collections migration's
+    /// targets; empty once the migration has run.
     /// </summary>
-    public IReadOnlyDictionary<PlaylistKey, ProvenanceSource> Playlists { get; }
+    public IReadOnlyDictionary<UserSeedKey, ProvenanceSource> Playlists { get; }
 
     /// <summary>
     /// Gets a value indicating whether the registry owns no artifacts. An empty
@@ -101,15 +106,15 @@ public sealed record ProvenanceRegistry
     /// <param name="key">The playlist's (user, seed) key.</param>
     /// <param name="source">The source to record: a Seed source whose user and Seed ids match the key.</param>
     /// <returns>A new registry containing the updated entry.</returns>
-    public ProvenanceRegistry WithPlaylist(PlaylistKey key, ProvenanceSource source)
+    public ProvenanceRegistry WithPlaylist(UserSeedKey key, ProvenanceSource source)
     {
-        if (!source.IsPlaylist || source.UserId != key.UserId || source.SeedId != key.SeedId)
+        if (!source.IsUserOwnedArtifact || source.UserId != key.UserId || source.SeedId != key.SeedId)
         {
             throw new ArgumentException(
                 $"Playlist key ({key.UserId}, {key.SeedId}) requires a Seed source carrying that key's user and Seed ids: the state file persists the source's own id fields and a load rebuilds the key from them, so a mismatched source would be silently re-keyed on the next load.");
         }
 
-        var playlists = new Dictionary<PlaylistKey, ProvenanceSource>(Playlists) { [key] = source };
+        var playlists = new Dictionary<UserSeedKey, ProvenanceSource>(Playlists) { [key] = source };
         return new ProvenanceRegistry(Entries, playlists);
     }
 
@@ -119,14 +124,14 @@ public sealed record ProvenanceRegistry
     /// </summary>
     /// <param name="key">The playlist's (user, seed) key.</param>
     /// <returns>A new registry without the entry, or this registry when the playlist was not registered.</returns>
-    public ProvenanceRegistry WithoutPlaylist(PlaylistKey key)
+    public ProvenanceRegistry WithoutPlaylist(UserSeedKey key)
     {
         if (!Playlists.ContainsKey(key))
         {
             return this;
         }
 
-        var playlists = new Dictionary<PlaylistKey, ProvenanceSource>(Playlists);
+        var playlists = new Dictionary<UserSeedKey, ProvenanceSource>(Playlists);
         playlists.Remove(key);
         return new ProvenanceRegistry(Entries, playlists);
     }

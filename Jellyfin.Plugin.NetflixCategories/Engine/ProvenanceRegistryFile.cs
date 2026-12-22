@@ -36,8 +36,9 @@ public static class ProvenanceRegistryFile
     /// Loads the registry from a JSON state file. A missing, unreadable, corrupt,
     /// or future-versioned file yields an empty registry (first-run behaviour);
     /// individual malformed entries — unparseable ids, unknown sources, missing
-    /// names, or Seed sources without a SeedId — are skipped rather than failing
-    /// the whole load. Playlist entries missing the owning user's id, the Seed's
+    /// names, Seed sources without a SeedId, or an unparseable owning user's id
+    /// — are skipped rather than failing the whole load. Playlist entries missing
+    /// the owning user's id, the Seed's
     /// id, or the name are skipped the same way. Members no longer mapped by this
     /// build — files written before the provider-id field was removed still
     /// carry it — are ignored: the entry's ownership survives. A playlist entry
@@ -76,11 +77,30 @@ public static class ProvenanceRegistryFile
                         continue;
                     }
 
-                    entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId);
+                    // The owning user's id is an additive optional field: an
+                    // entry missing it — a file written before the field
+                    // existed — loads with a null user, the legacy household
+                    // semantics. An entry carrying an unparseable value is
+                    // skipped rather than loaded as user-less: a null user
+                    // would present a live, user-owned Recommendation
+                    // Collection as a legacy household artifact the migration
+                    // deletes, so skipping is the non-destructive read.
+                    Guid? userId = null;
+                    if (entry.UserId is { } userIdWire)
+                    {
+                        if (!Guid.TryParse(userIdWire, out var parsedUserId))
+                        {
+                            continue;
+                        }
+
+                        userId = parsedUserId;
+                    }
+
+                    entries[collectionId] = new ProvenanceSource(kind, entry.Name, entry.SeedId, userId);
                 }
             }
 
-            var playlists = new Dictionary<PlaylistKey, ProvenanceSource>();
+            var playlists = new Dictionary<UserSeedKey, ProvenanceSource>();
             if (file.Playlists is not null)
             {
                 foreach (var entry in file.Playlists.Values)
@@ -104,7 +124,7 @@ public static class ProvenanceRegistryFile
                         ? parsedPlaylistId
                         : (Guid?)null;
 
-                    playlists[new PlaylistKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, userId, playlistId);
+                    playlists[new UserSeedKey(userId, seedId)] = new ProvenanceSource(ProvenanceSourceKind.Seed, entry.Name, seedId, userId, playlistId);
                 }
             }
 
@@ -141,6 +161,7 @@ public static class ProvenanceRegistryFile
                     Source = entry.Value.Kind.ToString(),
                     Name = entry.Value.Name,
                     SeedId = entry.Value.SeedId,
+                    UserId = entry.Value.UserId?.ToString(),
                 }),
             Playlists = registry.Playlists.ToDictionary(
                 entry => $"{entry.Key.UserId}:{entry.Key.SeedId}",
@@ -179,6 +200,17 @@ public static class ProvenanceRegistryFile
         public string Name { get; set; } = string.Empty;
 
         public Guid? SeedId { get; set; }
+
+        /// <summary>
+        /// The owning user's id for a user-owned Recommendation Collection
+        /// entry. Additive optional field: an entry missing it — a file
+        /// written before the field existed — loads with a null user (the
+        /// legacy household semantics); an entry carrying an unparseable value
+        /// is skipped on load rather than read as user-less, so a corrupt
+        /// hint can never turn a live, user-owned Recommendation Collection
+        /// into a legacy household migration target.
+        /// </summary>
+        public string? UserId { get; set; }
     }
 
     private sealed class PlaylistFileEntry

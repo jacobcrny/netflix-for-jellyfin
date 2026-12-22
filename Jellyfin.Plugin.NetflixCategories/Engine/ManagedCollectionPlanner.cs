@@ -44,7 +44,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <para>
 /// The planner is Categories-only (ticket #39): Recommendation Collections moved
 /// to per-user Recommendation Playlists, planned and reconciled by
-/// <see cref="RecommendationPlanner"/> and <see cref="PlaylistReconciliationPlanner"/>.
+/// <see cref="RecommendationPlanner"/> and <see cref="SupersededArtifactPlanner"/>.
 /// Registered Seed-sourced collections — legacy household artifacts — get no
 /// lifecycle plan of any kind: no Keep, no Delete, no Create.
 /// <see cref="PlanLegacyMigration"/> plans their removal (ticket #40), and the
@@ -150,8 +150,10 @@ public static class ManagedCollectionPlanner
         // Phase 2: registered Category Collections whose Category no longer exists
         // in configuration are Orphaned Collections. A Disabled Category still
         // exists, so its collection is never a cleanup candidate. Registered
-        // Seed-sourced collections are never planned here:
-        // PlanLegacyMigration plans their removal instead.
+        // Seed-sourced collections are never planned here: a user-less entry
+        // is a legacy household artifact PlanLegacyMigration removes, and a
+        // user-owned entry is a Recommendation Collection the recommendation
+        // writer reconciles (ticket #49) — neither is this planner's business.
         foreach (var (collectionId, source) in registry.Entries)
         {
             if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Category)
@@ -170,25 +172,24 @@ public static class ManagedCollectionPlanner
 
     /// <summary>
     /// Plans the legacy migration (ticket #40, ADR 0002): the Seed-sourced
-    /// household Recommendation Collections the run deletes. The registry is
-    /// the sole ownership proof — every <see cref="ProvenanceRegistry.Entries"/>
-    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source is a legacy
-    /// household Recommendation Collection (Recommendation Playlist entries
-    /// live in <see cref="ProvenanceRegistry.Playlists"/> and carry their
-    /// owner's id, so they are never migration targets), and unregistered
-    /// collections are hand-made: never targeted, whatever their name. An
-    /// empty registry — which is also what a missing or corrupt state file
-    /// loads as — plans zero deletions: a lost registry leaves old household
-    /// collections untouched forever. The migration runs every run, ungated
-    /// by version and by the orphan-cleanup toggle, and is idempotent: once
-    /// the deletions are applied, re-planning plans nothing.
+    /// household Recommendation Collections the run deletes — the registry
+    /// entries of the <see cref="ProvenanceArtifactKind.LegacyHouseholdCollection"/>
+    /// kind (user-less Seed sources; the taxonomy lives on
+    /// <see cref="ProvenanceSource.ArtifactKind"/>). The registry is the sole
+    /// ownership proof: unregistered collections are hand-made — never
+    /// targeted, whatever their name. An empty registry — which is also what a
+    /// missing or corrupt state file loads as — plans zero deletions: a lost
+    /// registry leaves old household collections untouched forever. The
+    /// migration runs every run, ungated by version and by the orphan-cleanup
+    /// toggle, and is idempotent: once the deletions are applied, re-planning
+    /// plans nothing.
     /// </summary>
-    /// <param name="registry">The provenance registry; only its collection entries are migration targets.</param>
-    /// <returns>One deletion per registered Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
+    /// <param name="registry">The provenance registry; only its legacy household collection entries are migration targets.</param>
+    /// <returns>One deletion per registered legacy household collection entry, ordered by collection id so repeated runs are stable.</returns>
     public static IReadOnlyList<LegacyCollectionDeletion> PlanLegacyMigration(ProvenanceRegistry registry)
     {
         return registry.Entries
-            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed)
+            .Where(entry => entry.Value.ArtifactKind == ProvenanceArtifactKind.LegacyHouseholdCollection)
             .OrderBy(entry => entry.Key)
             .Select(entry => new LegacyCollectionDeletion(entry.Key, entry.Value))
             .ToList();

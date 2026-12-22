@@ -7,11 +7,12 @@ using MediaBrowser.Model.Entities;
 namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 
 /// <summary>
-/// The one idempotent materialization path for Managed Collection posters:
+/// The one idempotent materialization path for collection posters:
 /// writes poster bytes to disk only when they differ from the file already
 /// there, re-points the collection's Primary image only when the file changed
 /// or the image does not already reference it, and saves once — so
-/// steady-state runs do no image work. Category tiles route through here;
+/// steady-state runs do no image work. Category tiles and Recommendation
+/// Collection posters route through here;
 /// only where the bytes come from stays at the call site. The write/re-point
 /// decisions are pure (<see cref="PosterMaterialization"/>); this class only
 /// performs them.

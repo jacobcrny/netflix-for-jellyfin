@@ -9,6 +9,7 @@
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="MaxItemsPerCategory" label="Max items per category" />
+          <div class="fieldDescription">Governs Managed Collections only — Recommendation Collections carry their own fixed member cap.</div>
         </div>
 
         <label class="checkboxContainer">
@@ -23,17 +24,22 @@
 
         <label class="checkboxContainer">
           <input is="emby-checkbox" type="checkbox" id="EnableRecommendationCollections" />
-          <span>Build private "Because You Watched" Recommendation Playlists for each user</span>
+          <span>Build "Because You Watched" Recommendation Collections for each user</span>
         </label>
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="RecommendationSeedCount" label="Recommendation seeds" />
-          <div class="fieldDescription">How many of each user's recently User-Watched items seed that user's private "Because You Watched" playlists. Per user, Seeds are chosen by the number of Qualifying Results they ground — items that user has not User-Watched, similar, highly rated — most first, not by recency alone.</div>
+          <div class="fieldDescription">The cap on distinct genres each user's "Because You Watched" Recommendation Collections span — one Collection per genre, named after that genre's best-ranked Seed. Seeds are chosen by the number of Qualifying Results they ground — items that user has not User-Watched, similar, highly rated — most first, not by recency alone.</div>
         </div>
 
         <div class="inputContainer">
           <input is="emby-input" type="number" id="RecommendationLookbackDays" label="Recommendation lookback (days)" />
-          <div class="fieldDescription">Only items a user has User-Watched within this many days can seed that user's Recommendation Playlists.</div>
+          <div class="fieldDescription">Only items a user has User-Watched within this many days can seed that user's Recommendation Collections.</div>
+        </div>
+
+        <div class="inputContainer">
+          <input is="emby-input" type="password" id="TmdbApiKey" label="TMDB API key" />
+          <div class="fieldDescription">Optional. A TMDB API key lets Recommendation Collections fetch posters from The Movie Database when their Seed's poster cannot be resolved locally. When empty, the plugin falls back to Fanart.tv (using the installed Fanart plugin's key, when present) and then to the default tile. The key stays on this server and is never logged.</div>
         </div>
 
         <div class="inputContainer">
@@ -125,6 +131,7 @@
           document.querySelector('#EnableRecommendationCollections').checked = config.EnableRecommendationCollections !== false;
           reflectNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount, config.RecommendationSeedCountCap);
           reflectNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays, config.RecommendationLookbackDaysCap);
+          document.querySelector('#TmdbApiKey').value = config.TmdbApiKey || '';
           document.querySelector('#CategoriesJson').value = JSON.stringify(config.Categories || [], null, 2);
           renderCategoryToggles(config.Categories || []);
           Dashboard.hideLoadingMsg();
@@ -163,6 +170,7 @@
           config.EnableRecommendationCollections = document.querySelector('#EnableRecommendationCollections').checked;
           config.RecommendationSeedCount = readNumber(document.querySelector('#RecommendationSeedCount'), config.RecommendationSeedCount);
           config.RecommendationLookbackDays = readNumber(document.querySelector('#RecommendationLookbackDays'), config.RecommendationLookbackDays);
+          config.TmdbApiKey = document.querySelector('#TmdbApiKey').value.trim();
           config.Categories = categories;
 
           ApiClient.updatePluginConfiguration(pluginId, config).then(function () {

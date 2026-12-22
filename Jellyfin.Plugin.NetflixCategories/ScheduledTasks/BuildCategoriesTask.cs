@@ -4,6 +4,7 @@ using Jellyfin.Database.Implementations.Entities;
 using Jellyfin.Database.Implementations.Enums;
 using Jellyfin.Plugin.NetflixCategories.Configuration;
 using Jellyfin.Plugin.NetflixCategories.Engine;
+using Jellyfin.Plugin.NetflixCategories.ExternalPosters;
 using MediaBrowser.Common.Configuration;
 using MediaBrowser.Controller.Collections;
 using MediaBrowser.Controller.Entities;
@@ -13,7 +14,6 @@ using MediaBrowser.Controller.Library;
 using MediaBrowser.Controller.Persistence;
 using MediaBrowser.Controller.Playlists;
 using MediaBrowser.Model.Entities;
-using MediaBrowser.Model.Playlists;
 using MediaBrowser.Model.Tasks;
 using Microsoft.Extensions.Logging;
 
@@ -21,16 +21,22 @@ namespace Jellyfin.Plugin.NetflixCategories.ScheduledTasks;
 
 /// <summary>
 /// Scheduled task that builds Netflix-like Jellyfin collections and per-user
-/// Recommendation Playlists. Thin adapter: queries the library, maps items to
-/// engine snapshots, delegates selection to the <see cref="CategoryEngine"/>,
-/// the <see cref="RecommendationPlanner"/>, and the
-/// <see cref="PlaylistReconciliationPlanner"/>, runs the legacy migration
-/// (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>: registered
-/// Seed-sourced household Recommendation Collections are deleted and their
-/// registry entries dropped), and applies the planners' lifecycle plans
+/// Recommendation Collections. Thin adapter: queries the library, maps items to
+/// engine snapshots, delegates selection to the <see cref="CategoryEngine"/>
+/// and the <see cref="RecommendationPlanner"/>, runs the migrations and the
+/// cleanup (<see cref="ManagedCollectionPlanner.PlanLegacyMigration"/>:
+/// registered user-less Seed-sourced household Recommendation Collections are
+/// deleted and their registry entries dropped;
+/// <see cref="SupersededArtifactPlanner.PlanPlaylistMigration"/>: the
+/// playlist-era Recommendation Playlists are deleted as superseded artifacts;
+/// <see cref="SupersededArtifactPlanner.PlanCollectionCleanup"/>: the
+/// out-of-plan Recommendation Collections are deleted), and applies the plans
 /// through the Jellyfin APIs. The plans carry the lifecycle decisions — sync,
-/// freeze, the playlist reconciliation outcomes, and the migration deletions —
-/// so the adapter executes them and decides nothing.
+/// freeze, and the deletions — so the adapter executes them and decides
+/// nothing. Recommendation Collections are household-visible BoxSets: each
+/// plan is reconciled against the registry and the BoxSets that exist — kept
+/// and synchronized, renamed on drift, or created fresh and registered under
+/// the new BoxSet's id.
 /// </summary>
 public class BuildCategoriesTask : IScheduledTask
 {
@@ -74,7 +80,7 @@ public class BuildCategoriesTask : IScheduledTask
 
     public string Category => "Netflix Categories";
 
-    public string Description => "Creates and synchronizes Netflix-like collections for movies and shows, and reconciles each user's private Recommendation Playlists.";
+    public string Description => "Creates and synchronizes Netflix-like collections for movies and shows, and reconciles each user's Recommendation Collections.";
 
     public string Key => "NetflixCategoriesBuild";
 
@@ -135,11 +141,10 @@ public class BuildCategoriesTask : IScheduledTask
 
         var recommendationsEnabled = configuration.EnableRecommendationCollections;
 
-        // Per-user Recommendation Playlist planning (ticket #39): the per-user
+        // Per-user Recommendation Collection planning (ticket #39): the per-user
         // User-Watched state is computed from every user's records, then filtered
-        // to active (non-disabled) users — playlists are private to their owner,
-        // and disabled users receive none. The RecommendationPlanner returns an
-        // empty plan when the feature is off.
+        // to active (non-disabled) users — disabled users receive none. The
+        // RecommendationPlanner returns an empty plan when the feature is off.
         var activeUserIds = users
             .Where(user => !user.HasPermission(PermissionKind.IsDisabled))
             .Select(user => user.Id)
@@ -147,25 +152,21 @@ public class BuildCategoriesTask : IScheduledTask
         var userStates = WatchedPolicy.ComputePerUser(playback.Candidates, playback.EpisodeRollups, playback.RecordsByUser)
             .Where(state => activeUserIds.Contains(state.UserId))
             .ToList();
-        var playlistPlans = RecommendationPlanner.Plan(
+        // The planner composes the plan names itself from a plain user-id →
+        // display-name map (issue #48): the task-side projection from the user
+        // manager is the only Jellyfin surface the name rule touches, keeping
+        // the planner free of Jellyfin types. Jellyfin 12.x carries no separate
+        // display name on the user entity — the name shown in visual login and
+        // UserDto.Name is the Username — so that is the display name here.
+        var userDisplayNames = users.ToDictionary(user => user.Id, user => user.Username);
+        var collectionPlans = RecommendationPlanner.Plan(
             snapshots,
             userStates,
             new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
-            configuration.MaxItemsPerCategory,
+            userDisplayNames,
             now,
             _logger);
-        _logger.LogInformation("Planning {Count} Recommendation Playlists", playlistPlans.Count);
-
-        // Playlist reconciliation is planned BEFORE the collection plans are
-        // applied: the collection phase never touches registry.Playlists (the
-        // registry's With/Without helpers preserve it), so planning against the
-        // pre-application registry is safe. When the feature is off, reconciliation
-        // is skipped entirely — planning against the empty plan would Delete every
-        // registered playlist, and toggling the feature off must leave existing
-        // playlists untouched.
-        IReadOnlyList<PlaylistReconciliationPlan> playlistActions = recommendationsEnabled
-            ? PlaylistReconciliationPlanner.Plan(registry, playlistPlans, EnumerateOwnedPlaylistSnapshots(registry, playlistPlans, users))
-            : [];
+        _logger.LogInformation("Planning {Count} Recommendation Collections", collectionPlans.Count);
 
         var context = new BuildContext(snapshots, boxesetsById, configuration, now);
         var categorySnapshots = categories
@@ -185,16 +186,42 @@ public class BuildCategoriesTask : IScheduledTask
         // orphan-cleanup toggle; idempotent.
         var legacyDeletions = ManagedCollectionPlanner.PlanLegacyMigration(registry);
 
+        // Playlist-era migration (ticket #50, ADR 0004): every registered
+        // playlist is superseded by Recommendation Collections and deleted —
+        // the registry entry is the only ownership proof, so hand-made
+        // playlists are invisible. Planned against the same pre-application
+        // registry as everything above; ungated like the legacy migration —
+        // a superseded artifact is superseded regardless of the toggle.
+        var playlistMigrations = SupersededArtifactPlanner.PlanPlaylistMigration(registry);
+
+        // Out-of-plan cleanup (ticket #50): the registered user-owned
+        // Recommendation Collections whose (user, seed) fell out of the
+        // current plan — genre-deduplication losers and gone Seeds — are
+        // deleted. Gated by the recommendations toggle like the planner:
+        // with recommendations off the plan is empty, and an ungated cleanup
+        // would delete every registered collection.
+        IReadOnlyList<RecommendationCleanupDeletion> recommendationCleanups = recommendationsEnabled
+            ? SupersededArtifactPlanner.PlanCollectionCleanup(registry, collectionPlans)
+            : [];
+
         // One progress accounting across all phases: every applied action —
-        // migration deletion, collection, or playlist — advances the run by
-        // one step.
-        var totalSteps = plan.Count + legacyDeletions.Count + playlistActions.Count;
+        // migration or cleanup deletion, Managed Collection, or Recommendation
+        // Collection — advances the run by one step.
+        var totalSteps = plan.Count + legacyDeletions.Count + playlistMigrations.Count + collectionPlans.Count + recommendationCleanups.Count;
         var completedSteps = 0;
         foreach (var deletion in legacyDeletions)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
             registry = ApplyLegacyDeletion(deletion, context, registry);
+            progress.Report(++completedSteps / (double)totalSteps * 100D);
+        }
+
+        foreach (var migration in playlistMigrations)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            registry = ApplyPlaylistMigrationDeletion(migration, registry);
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
@@ -206,18 +233,20 @@ public class BuildCategoriesTask : IScheduledTask
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
-        foreach (var action in playlistActions)
+        foreach (var collectionPlan in collectionPlans)
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            registry = await ApplyPlaylistActionAsync(action, registry).ConfigureAwait(false);
+            var (updatedRegistry, created) = await ApplyRecommendationPlanAsync(collectionPlan, context, registry, cancellationToken).ConfigureAwait(false);
+            registry = updatedRegistry;
 
-            // A created playlist is registered and saved the moment it exists:
-            // from this point the playlist is a real artifact, and losing its
-            // registration to a crash later in the run would leave an owned
-            // playlist outside the registry — never reconciled or deleted
-            // again. Every other registration change waits for the final save.
-            if (action.Outcome == PlaylistReconciliationOutcome.Create)
+            // A created Recommendation Collection is registered and saved the
+            // moment it exists: from this point the BoxSet is a real artifact,
+            // and losing its registration to a crash later in the run would
+            // leave an owned BoxSet outside the registry — never reconciled or
+            // deleted again. Every other registration change waits for the
+            // final save.
+            if (created)
             {
                 SaveRegistry(registryPath, registry);
             }
@@ -225,12 +254,20 @@ public class BuildCategoriesTask : IScheduledTask
             progress.Report(++completedSteps / (double)totalSteps * 100D);
         }
 
+        foreach (var cleanup in recommendationCleanups)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            registry = ApplyRecommendationCleanupDeletion(cleanup, context, registry);
+            progress.Report(++completedSteps / (double)totalSteps * 100D);
+        }
+
         registry = PruneStaleRegistryEntries(registry, context);
 
         // Saved once more at the end of the run, atomically. Creations were
-        // already persisted per playlist above; this final save covers the
-        // remaining registration changes. A crash mid-run loses those, and the
-        // next run re-migrates idempotently.
+        // already persisted per Recommendation Collection above; this final
+        // save covers the remaining registration changes. A crash mid-run
+        // loses those, and the next run re-migrates idempotently.
         SaveRegistry(registryPath, registry);
 
         progress.Report(100D);
@@ -441,12 +478,12 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <summary>
     /// Applies one legacy-migration deletion (ticket #40) and returns the
-    /// updated registry: deletes the registered household Recommendation
-    /// Collection — ungated, unlike Orphaned Collection cleanup, which the
-    /// EnableOrphanCleanup toggle gates (ADR 0002: the migration replaces the
-    /// household artifacts, it is not cleanup) — and drops its registry entry.
-    /// The plan carries the migration decision; this adapter executes it and
-    /// re-derives nothing.
+    /// updated registry: deletes the registered user-less Seed-sourced
+    /// household Recommendation Collection — ungated, unlike Orphaned
+    /// Collection cleanup, which the EnableOrphanCleanup toggle gates (ADR
+    /// 0002: the migration replaces the household artifacts, it is not
+    /// cleanup) — and drops its registry entry. The plan carries the
+    /// migration decision; this adapter executes it and re-derives nothing.
     /// </summary>
     private ProvenanceRegistry ApplyLegacyDeletion(
         LegacyCollectionDeletion deletion,
@@ -460,7 +497,7 @@ public class BuildCategoriesTask : IScheduledTask
         if (context.BoxesetsById.TryGetValue(deletion.CollectionId, out var collection))
         {
             _libraryManager.DeleteItem(collection, new DeleteOptions());
-            _logger.LogInformation("Deleted legacy household Recommendation Collection {CollectionName} ({CollectionId}): replaced by per-user Recommendation Playlists", collection.Name, deletion.CollectionId);
+            _logger.LogInformation("Deleted legacy household Recommendation Collection {CollectionName} ({CollectionId}): replaced by per-user Recommendation Collections", collection.Name, deletion.CollectionId);
         }
         else
         {
@@ -471,219 +508,307 @@ public class BuildCategoriesTask : IScheduledTask
     }
 
     /// <summary>
-    /// Applies one planned reconciliation action and returns the updated
-    /// registry: create registers the new playlist under its (user, seed) key
-    /// with its artifact id, update replaces the playlist's name and members
-    /// wholesale, delete removes the playlist and drops its registry entry, and
-    /// keep re-records nothing. The plans carry the lifecycle decisions; this
-    /// adapter executes them and re-derives nothing.
+    /// Applies one playlist-era migration deletion (ticket #50, ADR 0004) and
+    /// returns the updated registry: deletes the registered Recommendation
+    /// Playlist and drops its registry entry. The registry is the only
+    /// ownership proof, so a hand-made playlist — whatever its name — is
+    /// invisible and never touched. An entry recorded before artifact ids
+    /// existed carries a null playlist id: there is no artifact to delete, so
+    /// the entry is dropped only, never name-matched. A playlist that vanished
+    /// since the run's enumeration — hand-deleted, or a deleted user's private
+    /// playlists cascaded with the account — simply drops the stale entry.
     /// </summary>
-    private Task<ProvenanceRegistry> ApplyPlaylistActionAsync(
-        PlaylistReconciliationPlan action,
+    private ProvenanceRegistry ApplyPlaylistMigrationDeletion(
+        PlaylistMigrationDeletion deletion,
         ProvenanceRegistry registry)
     {
-        // Exhaustive switch expression over every PlaylistReconciliationOutcome —
-        // the only C# construct the compiler checks for exhaustiveness. A sixth
-        // outcome breaks the build (CS8509) instead of silently falling into the
-        // destructive Delete arm, and an out-of-range outcome throws
-        // SwitchExpressionException at runtime instead of deleting anything.
-        // CS8524 (unnamed enum values) is suppressed for the same reason as the
-        // collection switch: the planner only ever produces named outcomes.
-#pragma warning disable CS8524
-        return action.Outcome switch
+        if (deletion.PlaylistId is { } playlistId)
         {
-            PlaylistReconciliationOutcome.Create => ApplyPlaylistCreateAsync(action, registry),
-            PlaylistReconciliationOutcome.Update => ApplyPlaylistUpdateAsync(action, registry),
-            PlaylistReconciliationOutcome.Delete => Task.FromResult(ApplyPlaylistDelete(action, registry)),
-            PlaylistReconciliationOutcome.Keep => Task.FromResult(registry),
-        };
-#pragma warning restore CS8524
-    }
-
-    /// <summary>
-    /// Create: creates a fresh private Recommendation Playlist for its owner and
-    /// registers it under the plan's (user, seed) key with its artifact id. The
-    /// playlist is private by default — <see langword="false"/> for
-    /// <c>Public</c> — and the media type is inferred from the members (movies
-    /// and series); every plan carries at least one member, so inference always
-    /// resolves.
-    /// </summary>
-    private async Task<ProvenanceRegistry> ApplyPlaylistCreateAsync(
-        PlaylistReconciliationPlan action,
-        ProvenanceRegistry registry)
-    {
-        var result = await _playlistManager.CreatePlaylist(new PlaylistCreationRequest
-        {
-            Name = action.PlaylistName,
-            UserId = action.UserId,
-            ItemIdList = action.MemberIds,
-            Public = false,
-        }).ConfigureAwait(false);
-
-        // CreatePlaylist returns the new id in "N" format; the registry stores
-        // the Guid. An unparseable id would mean registering an artifact the
-        // plugin can never point at again, so the run aborts here — Jellyfin's
-        // task runner surfaces the exception — rather than record a wrong
-        // ownership link.
-        if (!Guid.TryParse(result.Id, out var playlistId))
-        {
-            _logger.LogError("CreatePlaylist returned an unparseable playlist id \"{PlaylistId}\"; aborting the run so ownership is never recorded wrong", result.Id);
-            throw new InvalidOperationException($"CreatePlaylist returned an unparseable playlist id \"{result.Id}\" for Recommendation Playlist \"{action.PlaylistName}\".");
-        }
-
-        _logger.LogInformation("Created Recommendation Playlist {PlaylistName} for user {UserId} with {ItemCount} items", action.PlaylistName, action.UserId, action.MemberIds.Count);
-
-        return registry.WithPlaylist(
-            new PlaylistKey(action.UserId, action.SeedId),
-            action.Source with { PlaylistId = playlistId });
-    }
-
-    /// <summary>
-    /// Update: replaces the playlist's name and members wholesale with the
-    /// plan's — the full-replacement primitive — so hand-edits to an owned
-    /// playlist are corrected. Ownership is unchanged: the registry entry
-    /// already records the (user, seed) key and artifact id.
-    /// </summary>
-    private async Task<ProvenanceRegistry> ApplyPlaylistUpdateAsync(
-        PlaylistReconciliationPlan action,
-        ProvenanceRegistry registry)
-    {
-        if (action.PlaylistId is not { } playlistId)
-        {
-            // Defensive: an Update plan always carries the artifact id.
-            return registry;
-        }
-
-        // Guard first: UpdatePlaylist dereferences the playlist with no null
-        // check, so it throws when the playlist is gone or not visible to the
-        // user. A playlist that vanished since the run's enumeration is
-        // recreated fresh — the same state the planner's "registered artifact
-        // no longer exists" branch produces.
-        var playlist = _playlistManager.GetPlaylistForUser(playlistId, action.UserId);
-        if (playlist is null)
-        {
-            _logger.LogInformation("Recommendation Playlist {PlaylistName} ({PlaylistId}) no longer exists; recreating it for user {UserId}", action.PlaylistName, playlistId, action.UserId);
-            return await ApplyPlaylistCreateAsync(action, registry).ConfigureAwait(false);
-        }
-
-        // Non-null Ids replace the member set wholesale; the name is applied
-        // in the same call.
-        await _playlistManager.UpdatePlaylist(new PlaylistUpdateRequest
-        {
-            Id = playlistId,
-            UserId = action.UserId,
-            Name = action.PlaylistName,
-            Ids = action.MemberIds,
-        }).ConfigureAwait(false);
-        _logger.LogInformation("Updated Recommendation Playlist {PlaylistName} for user {UserId}: {ItemCount} items", action.PlaylistName, action.UserId, action.MemberIds.Count);
-
-        return registry;
-    }
-
-    /// <summary>
-    /// Delete: removes the playlist immediately — full reconciliation, no
-    /// freeze and no orphan-cleanup gating — and drops its registry entry.
-    /// Ownership is proven by the registry, so no permission check is needed:
-    /// the plugin only ever deletes what it created. The deletion follows the
-    /// server's own pattern (<c>PlaylistManager.RemovePlaylistsAsync</c>),
-    /// keeping the on-disk marker directory.
-    /// </summary>
-    private ProvenanceRegistry ApplyPlaylistDelete(
-        PlaylistReconciliationPlan action,
-        ProvenanceRegistry registry)
-    {
-        var key = new PlaylistKey(action.UserId, action.SeedId);
-
-        if (action.PlaylistId is not { } playlistId)
-        {
-            // The registry entry carried no artifact id: nothing to delete, the
-            // stale entry is pruned.
-            _logger.LogInformation("Dropped stale registry entry for user {UserId}'s Recommendation Playlist (no playlist artifact recorded)", action.UserId);
-            return registry.WithoutPlaylist(key);
-        }
-
-        // Re-verify the artifact still exists and is visible to its owner: it
-        // may have been hand-deleted since the run's enumeration, or the user
-        // deleted — Jellyfin cascades a deleted user's private playlists with
-        // the account. Either way the registry entry is dropped.
-        var playlist = _playlistManager.GetPlaylistForUser(playlistId, action.UserId);
-        if (playlist is not null)
-        {
-            _libraryManager.DeleteItem(
-                playlist,
-                new DeleteOptions { DeleteFileLocation = false, DeleteFromExternalProvider = false },
-                playlist.GetParent(),
-                false);
-            _logger.LogInformation("Deleted Recommendation Playlist {PlaylistName} ({PlaylistId}) for user {UserId}", action.PlaylistName, playlistId, action.UserId);
+            var playlist = _playlistManager.GetPlaylistForUser(playlistId, deletion.Key.UserId);
+            if (playlist is not null)
+            {
+                _libraryManager.DeleteItem(
+                    playlist,
+                    new DeleteOptions { DeleteFileLocation = false, DeleteFromExternalProvider = false },
+                    playlist.GetParent(),
+                    false);
+                _logger.LogInformation("Deleted Recommendation Playlist {PlaylistName} ({PlaylistId}) for user {UserId}: replaced by Recommendation Collections", deletion.Source.CollectionName, playlistId, deletion.Key.UserId);
+            }
+            else
+            {
+                _logger.LogInformation("Recommendation Playlist {PlaylistName} ({PlaylistId}) no longer exists; dropped its stale registry entry", deletion.Source.CollectionName, playlistId);
+            }
         }
         else
         {
-            _logger.LogInformation("Recommendation Playlist {PlaylistName} ({PlaylistId}) no longer exists; dropped its stale registry entry", action.PlaylistName, playlistId);
+            _logger.LogInformation("Recommendation Playlist {PlaylistName} was recorded without an artifact id; dropped its registry entry", deletion.Source.CollectionName);
         }
 
-        return registry.WithoutPlaylist(key);
+        return registry.WithoutPlaylist(deletion.Key);
     }
 
     /// <summary>
-    /// Projects the registry's playlist entries onto the playlists that exist —
-    /// the reconciliation planner's ownership snapshot. Every user the registry
-    /// owns a playlist for, or the plan names, has their owned playlists
-    /// enumerated once: <c>GetPlaylists</c> is a full library scan, so the
-    /// results are cached by artifact id and filtered to
-    /// <c>OwnerUserId == user.Id</c> (owned-only). Deleted users are never
-    /// enumerated — their playlists went with the account via Jellyfin's own
-    /// cascade, so their registry entries surface as Delete actions whose
-    /// artifact is already gone.
+    /// Applies one out-of-plan Recommendation Collection cleanup (ticket #50)
+    /// and returns the updated registry: deletes the registered user-owned
+    /// Recommendation Collection whose (user, seed) fell out of the current
+    /// plan — a genre-deduplication loser or a gone Seed, with no frozen-gone
+    /// semantics — and drops its registry entry. The registry is the only
+    /// ownership proof, so a hand-made collection is invisible and never
+    /// touched. A collection that vanished since the run's snapshot simply
+    /// drops the stale entry.
     /// </summary>
-    private List<OwnedPlaylistSnapshot> EnumerateOwnedPlaylistSnapshots(
-        ProvenanceRegistry registry,
-        IReadOnlyList<RecommendationPlaylistPlan> playlistPlans,
-        IReadOnlyList<User> users)
+    private ProvenanceRegistry ApplyRecommendationCleanupDeletion(
+        RecommendationCleanupDeletion deletion,
+        BuildContext context,
+        ProvenanceRegistry registry)
     {
-        var relevantUserIds = playlistPlans
-            .Select(plan => plan.UserId)
-            .Concat(registry.Playlists.Keys.Select(key => key.UserId))
-            .ToHashSet();
-
-        var ownedById = new Dictionary<Guid, Playlist>();
-        foreach (var user in users)
+        if (context.BoxesetsById.TryGetValue(deletion.CollectionId, out var collection))
         {
-            if (!relevantUserIds.Contains(user.Id))
+            _libraryManager.DeleteItem(collection, new DeleteOptions());
+            _logger.LogInformation("Deleted Recommendation Collection {CollectionName} ({CollectionId}): fell out of the current recommendation plan", collection.Name, deletion.CollectionId);
+        }
+        else
+        {
+            _logger.LogInformation("Recommendation Collection {CollectionName} ({CollectionId}) no longer exists; dropped its stale registry entry", deletion.Source.CollectionName, deletion.CollectionId);
+        }
+
+        return registry.Without(deletion.CollectionId);
+    }
+
+    /// <summary>
+    /// Applies one Recommendation Collection plan and returns the updated
+    /// registry together with whether the collection was created: a plan whose
+    /// (user, seed) pair is already registered — and whose BoxSet still exists
+    /// — is kept: renamed on name drift, its members synchronized (stale
+    /// members removed, so the member cap holds), its poster ensured, and its
+    /// registration re-recorded; otherwise a fresh household-visible BoxSet is
+    /// created, registered under the new BoxSet's id, and the caller saves the
+    /// registry immediately so a crash later in the run can never orphan the
+    /// artifact. Stale entries (registered, BoxSet gone) fall through to
+    /// creation; the end-of-run prune drops them. Playlist-era registry
+    /// entries — keyed (user, seed) under <see cref="ProvenanceRegistry.Playlists"/>
+    /// — are a different artifact kind and are never touched here: the
+    /// playlist-era migration (#50) deletes them.
+    /// </summary>
+    private async Task<(ProvenanceRegistry Registry, bool Created)> ApplyRecommendationPlanAsync(
+        RecommendationCollectionPlan plan,
+        BuildContext context,
+        ProvenanceRegistry registry,
+        CancellationToken cancellationToken)
+    {
+        var source = new ProvenanceSource(ProvenanceSourceKind.Seed, plan.SeedTitle, plan.SeedId, plan.UserId);
+
+        if (FindRegisteredRecommendationCollection(plan, context, registry) is { } collection)
+        {
+            if (!string.Equals(collection.Name, plan.CollectionName, StringComparison.Ordinal))
+            {
+                var previousName = collection.Name;
+                collection.Name = plan.CollectionName;
+                await collection.UpdateToRepositoryAsync(ItemUpdateType.MetadataEdit, cancellationToken).ConfigureAwait(false);
+                _logger.LogInformation("Renamed Recommendation Collection '{PreviousName}' to '{CollectionName}'", previousName, plan.CollectionName);
+            }
+
+            // Set-based and unconditional: BoxSet read order is not guaranteed,
+            // so an order-sensitive comparison would churn forever, and the
+            // member cap only holds if stale members are removed.
+            await SynchronizeCollectionAsync(collection, plan.MemberIds, removeStale: true).ConfigureAwait(false);
+            await EnsureRecommendationPosterAsync(collection, plan, context.Configuration, cancellationToken).ConfigureAwait(false);
+
+            return (registry.With(collection.Id, source), false);
+        }
+
+        var created = await _collectionManager.CreateCollectionAsync(new CollectionCreationOptions
+        {
+            Name = plan.CollectionName,
+            IsLocked = true,
+            ItemIdList = plan.MemberIds.Select(id => id.ToString("N")).ToArray(),
+        }).ConfigureAwait(false);
+
+        // The fresh BoxSet joins the run's snapshot so the end-of-run prune
+        // sees its registration as live.
+        context.BoxesetsById[created.Id] = created;
+        _logger.LogInformation("Created Recommendation Collection {CollectionName} for user {UserId} with {ItemCount} items", plan.CollectionName, plan.UserId, plan.MemberIds.Count);
+        await EnsureRecommendationPosterAsync(created, plan, context.Configuration, cancellationToken).ConfigureAwait(false);
+
+        return (registry.With(created.Id, source), true);
+    }
+
+    /// <summary>
+    /// Finds the BoxSet the registry proves the plugin owns for a plan's
+    /// (user, seed) pair: a user-owned collection entry
+    /// (<see cref="ProvenanceArtifactKind.UserOwnedArtifact"/>) carrying the
+    /// pair's user id and Seed id — matched explicitly, since the discriminator
+    /// only narrows the kind — whose BoxSet still exists in the run's snapshot.
+    /// Entries are scanned in collection-id order so repeated runs pick the
+    /// same BoxSet when several entries match; a stale entry (registered,
+    /// BoxSet gone) yields no match, so the plan falls through to creation and
+    /// the end-of-run prune drops the stale entry. Playlist-era entries under
+    /// <see cref="ProvenanceRegistry.Playlists"/> are a different artifact
+    /// kind and are never returned.
+    /// </summary>
+    private BoxSet? FindRegisteredRecommendationCollection(
+        RecommendationCollectionPlan plan,
+        BuildContext context,
+        ProvenanceRegistry registry)
+    {
+        foreach (var (collectionId, source) in registry.Entries.OrderBy(entry => entry.Key))
+        {
+            if (source.ArtifactKind != ProvenanceArtifactKind.UserOwnedArtifact
+                || source.UserId != plan.UserId
+                || source.SeedId != plan.SeedId)
             {
                 continue;
             }
 
-            foreach (var playlist in _playlistManager.GetPlaylists(user.Id))
+            if (context.BoxesetsById.TryGetValue(collectionId, out var collection))
             {
-                if (playlist.OwnerUserId == user.Id)
-                {
-                    ownedById[playlist.Id] = playlist;
-                }
+                return collection;
             }
         }
 
-        var snapshots = new List<OwnedPlaylistSnapshot>();
-        foreach (var (key, source) in registry.Playlists)
-        {
-            if (source.PlaylistId is { } playlistId && ownedById.TryGetValue(playlistId, out var playlist))
-            {
-                // The member order is the playlist's real order, not an
-                // enumeration artifact: Jellyfin persists linked children with
-                // an explicit sort order — the array order on write, ordered
-                // on read — so the reconciliation planner's order-sensitive
-                // comparison sees the order the playlist actually has.
-                snapshots.Add(new OwnedPlaylistSnapshot(
-                    playlistId,
-                    playlist.Name,
-                    playlist.GetLinkedChildren().Select(child => child.Id).ToList(),
-                    key.UserId,
-                    key.SeedId));
-            }
-        }
-
-        return snapshots;
+        return null;
     }
 
+    /// <summary>
+    /// Ensures a Recommendation Collection's poster, trying sources in order
+    /// until one resolves:
+    /// <list type="number">
+    /// <item>the Seed's own Primary image, when it resolves to a local file;</item>
+    /// <item>TMDB, gated on the optional <c>TmdbApiKey</c> configuration — an
+    /// exact provider-id lookup, else a title+year search;</item>
+    /// <item>Fanart.tv, keyed by the installed Fanart plugin's own personal API
+    /// key (auto-read, best-effort) — looked up by the Seed's Tvdb id, else its
+    /// IMDb id;</item>
+    /// <item>the default tile, the last resort.</item>
+    /// </list>
+    /// Every source materializes into the same <c>seed-{SeedId}.jpg</c> file
+    /// through the one poster materialization path (<see cref="PosterMaterializer"/>),
+    /// idempotent by content, so steady-state runs do no work and a local Seed
+    /// poster that appears later wins over an external one. Run on creation and
+    /// on every keep: a Seed that gains a local poster later self-heals on a
+    /// subsequent run. The Seed item is read once here and its provider ids are
+    /// consumed at write time — no snapshot or registry plumbing — which is
+    /// sound because reconciliation deletes a collection whose Seed is gone
+    /// rather than freezing it; a gone Seed needs no chain handling beyond
+    /// falling through safely to the default tile. API keys and request URLs —
+    /// which embed the keys — are never logged.
+    /// </summary>
+    private async Task EnsureRecommendationPosterAsync(
+        BoxSet collection,
+        RecommendationCollectionPlan plan,
+        PluginConfiguration configuration,
+        CancellationToken cancellationToken)
+    {
+        var seed = _libraryManager.GetItemById(plan.SeedId);
+        if (seed is null)
+        {
+            // The Seed is gone: reconciliation deletes the collection on a
+            // later run, so no external lookup is worth its API calls — fall
+            // through safely to the default tile.
+            _logger.LogDebug("Seed {SeedId} no longer exists in the library", plan.SeedId);
+            await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // 1. The Seed's own poster, when it resolves to a local file.
+        if (ResolveSeedImage(seed) is { } seedImage)
+        {
+            await _posterMaterializer.MaterializeAsync(
+                collection,
+                SeedPosterPath(plan.SeedId),
+                File.ReadAllBytes(seedImage.Path),
+                seedImage.Width,
+                seedImage.Height,
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        // Provider ids are read at write time from the Seed's library item —
+        // never snapshotted or registered.
+        var tmdbProviderId = seed.TryGetProviderId(MetadataProvider.Tmdb, out var tmdbId) ? tmdbId : null;
+        var imdbProviderId = seed.TryGetProviderId(MetadataProvider.Imdb, out var imdbId) ? imdbId : null;
+        var tvdbProviderId = seed.TryGetProviderId(MetadataProvider.Tvdb, out var tvdbId) ? tvdbId : null;
+
+        // One external source, end to end: log the attempt, fetch the poster,
+        // and materialize it when one resolves. True when a poster was applied.
+        async Task<bool> TryMaterializeExternalPosterAsync(
+            string sourceName,
+            Func<Task<byte[]?>> fetchPoster,
+            int width,
+            int height)
+        {
+            _logger.LogDebug("Recommendation Collection {CollectionName}: resolving the poster from {Source}", collection.Name, sourceName);
+            var poster = await fetchPoster().ConfigureAwait(false);
+            if (poster is null)
+            {
+                _logger.LogDebug("{Source} resolved no poster for Recommendation Collection {CollectionName}", sourceName, collection.Name);
+                return false;
+            }
+
+            await _posterMaterializer.MaterializeAsync(collection, SeedPosterPath(plan.SeedId), poster, width, height, cancellationToken).ConfigureAwait(false);
+            _logger.LogInformation("Applied the {Source} poster to Recommendation Collection {CollectionName}", sourceName, collection.Name);
+            return true;
+        }
+
+        // 2. TMDB, gated on the configured key: no key, no calls.
+        if (!string.IsNullOrWhiteSpace(configuration.TmdbApiKey)
+            && await TryMaterializeExternalPosterAsync(
+                "TMDB",
+                () => TmdbPosterClient.FindPosterAsync(tmdbProviderId, imdbProviderId, tvdbProviderId, plan.SeedTitle, configuration.TmdbApiKey, cancellationToken),
+                TmdbPosterClient.PosterWidth,
+                TmdbPosterClient.PosterHeight).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        // 3. Fanart.tv, keyed by the installed Fanart plugin's own personal API
+        // key: absent, unreadable, or empty, the source is skipped. The Fanart
+        // API response carries no image dimensions; the collection's Primary
+        // image is refreshed on the next library scan, so 0x0 is the honest
+        // placeholder.
+        var fanartKey = FanartPosterClient.ResolvePersonalApiKey(Path.Combine(_applicationPaths.DataPath, "plugins", "configurations"), _logger);
+        if (fanartKey is not null
+            && await TryMaterializeExternalPosterAsync(
+                "Fanart.tv",
+                () => FanartPosterClient.FindPosterAsync(tvdbProviderId, imdbProviderId, fanartKey, _logger, cancellationToken),
+                0,
+                0).ConfigureAwait(false))
+        {
+            return;
+        }
+
+        // 4. Last resort: the default tile, so every collection stays visually
+        // present — never broken.
+        _logger.LogInformation("Recommendation Collection {CollectionName}: no poster could be resolved (Seed {SeedId}); applying the default tile", collection.Name, plan.SeedId);
+        await EnsureTileImageAsync(collection, CategoryImages.DefaultImageKey, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// The on-disk path of a Recommendation Collection's materialized Seed
+    /// poster: every poster source writes into the same seed-{SeedId}.jpg file
+    /// under the plugin's data directory.
+    /// </summary>
+    private string SeedPosterPath(Guid seedId)
+    {
+        return Path.Combine(PluginDataDirectory.Resolve(_applicationPaths), $"seed-{seedId}.jpg");
+    }
+
+    /// <summary>
+    /// Resolves a Seed's Primary image to a local file that exists on disk: a
+    /// remote-only or missing image does not resolve. Null when the poster is
+    /// not locally usable.
+    /// </summary>
+    private ItemImageInfo? ResolveSeedImage(BaseItem seed)
+    {
+        var imageInfo = seed.GetImageInfo(ImageType.Primary, 0);
+        if (imageInfo is not null && !string.IsNullOrWhiteSpace(imageInfo.Path) && File.Exists(imageInfo.Path))
+        {
+            return imageInfo;
+        }
+
+        _logger.LogDebug("Seed {SeedId} has no Primary image usable as a local file ({Path})", seed.Id, imageInfo?.Path ?? "none");
+        return null;
+    }
     /// <summary>
     /// Resolves the member ids a Managed Collection should hold for its source —
     /// the single place the adapter resolves BoxSet membership: the Category's
@@ -764,8 +889,9 @@ public class BuildCategoriesTask : IScheduledTask
 
     /// <summary>
     /// Ensures a Managed Collection's embedded tile — a category tile or the
-    /// default tile — by routing its bytes through the one poster
-    /// materialization path (<see cref="PosterMaterializer"/>): written to
+    /// default tile (the Recommendation Collection fallback) — by routing its
+    /// bytes through the one poster materialization path
+    /// (<see cref="PosterMaterializer"/>): written to
     /// disk only when the bytes differ, the Primary image re-pointed only
     /// when the file changed or the image does not already reference it,
     /// saved once. Idempotent by content, so a plugin upgrade replaces

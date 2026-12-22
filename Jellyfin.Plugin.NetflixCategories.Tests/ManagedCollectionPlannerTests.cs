@@ -560,6 +560,29 @@ public class ManagedCollectionPlannerTests
     }
 
     [Fact]
+    public void PlanLegacyMigration_NeverTargetsUserOwnedSeedCollections()
+    {
+        // A Seed-sourced collection entry carrying an owning user's id is a
+        // Recommendation Collection (BoxSet) — the household-visible artifact
+        // this build owns (ticket #49), not a legacy household artifact. The
+        // migration targets only user-less Seed entries, so a live
+        // Recommendation Collection is never deleted by the migration even
+        // though it shares the Seed kind with legacy entries.
+        var userId = Guid.NewGuid();
+        var recommendation = Collection("Alice — Because You Watched Severance");
+        var legacy = Collection("Because You Watched Severance");
+        var registry = Registry(
+            (recommendation.Id, new ProvenanceSource(ProvenanceSourceKind.Seed, "Alice — Because You Watched Severance", Guid.NewGuid(), userId)),
+            (legacy.Id, SeedSource("Severance", Guid.NewGuid())));
+
+        var plan = ManagedCollectionPlanner.PlanLegacyMigration(registry);
+
+        var deletion = Assert.Single(plan);
+        Assert.Equal(legacy.Id, deletion.CollectionId);
+        Assert.DoesNotContain(plan, item => item.CollectionId == recommendation.Id);
+    }
+
+    [Fact]
     public void PlanLegacyMigration_DeletesNothingWhenTheRegistryIsEmpty()
     {
         // A lost or corrupt registry loads as empty: zero deletions are planned,
