@@ -5,8 +5,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// household-visible BoxSet to build and its similarity-ranked, capped member
 /// ids. The plan is pure data — creating, synchronizing, or deleting the
 /// BoxSet is the recommendation writer's job. Deliberately carries no provider
-/// id: the poster resolves from the Seed's own local image or the default
-/// tile, never an external chain.
+/// id: the poster chain reads provider ids at write time from the Seed's
+/// library item, never from a plan, snapshot, or registry entry.
 /// </summary>
 /// <param name="UserId">Id of the user the collection is grounded in; the BoxSet itself is household-visible.</param>
 /// <param name="SeedId">Id of the Seed item the collection is grounded in.</param>
