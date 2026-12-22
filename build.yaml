@@ -14,4 +14,7 @@ owner: "jacobcrny"
 artifacts:
   - "Jellyfin.Plugin.NetflixCategories.dll"
 changelog: |-
-  - Rebuilt for Jellyfin 12.4 on .NET 10
+  - Replaces household "Because You Watched" collections with per-user Recommendation Playlists
+  - Removes legacy household recommendation collections left by earlier versions on the first run
+  - Drops the unused TMDB/Fanart poster chain and the TmdbApiKey setting
+  - Skips Nameless Items so they never become Seeds or Recommendation Playlist members

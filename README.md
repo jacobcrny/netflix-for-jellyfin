@@ -129,3 +129,22 @@ Built against:
 - Jellyfin.Model 12.4.0
 - .NET 10
 - target ABI `12.4.0.0`
+
+## Releasing
+
+Every update that should reach catalog users must ship as a version bump plus a
+tagged release. The plugin catalog is `manifest.json` on `main`, so an update
+that is merged without a tag leaves catalog users on the old version forever.
+Never hand-edit `manifest.json` — the Release workflow owns it.
+
+1. Bump `<Version>` and `<AssemblyVersion>` in
+   `Jellyfin.Plugin.NetflixCategories/Jellyfin.Plugin.NetflixCategories.csproj`
+   and `version:` in `build.yaml`, and refresh the `build.yaml` changelog.
+2. Merge the change to `main` and push.
+3. Tag and push a three-part version, e.g. `git tag v3.0.0 && git push origin v3.0.0`.
+
+The Release workflow (`.github/workflows/release.yml`) then builds the plugin,
+packages the DLL-only zip, derives the target ABI, rewrites `manifest.json`
+(single latest entry) and `build.yaml`'s `targetAbi`, commits both to `main`,
+and creates the GitHub release with the zip attached and auto-generated notes.
+Catalog users pick the update up on their next catalog refresh.
