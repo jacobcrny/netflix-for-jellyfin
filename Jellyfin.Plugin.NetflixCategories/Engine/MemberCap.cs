@@ -1,11 +1,12 @@
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// The shared member cap for a Managed Collection: both the <see cref="CategoryEngine"/>
-/// and the <see cref="RecommendationPlanner"/> clamp their requested per-collection
-/// cap through this one rule, so the two can never drift apart. Distinct from the
-/// Seed-count bound, which caps how many Recommendation Collections a single run
-/// plans for.
+/// The shared member cap for a Managed Collection: the <see cref="CategoryEngine"/>
+/// clamps its requested per-collection cap through this one rule. Distinct from
+/// the Seed-count bound, which caps how many Recommendation Collections a single
+/// run plans for, and from <see cref="RecommendationPlanner.RecommendationMemberCap"/>,
+/// the Recommendation Collections' own fixed cap — the shared "Max items per
+/// category" setting governs Managed Collections only (issue #48).
 /// </summary>
 public static class MemberCap
 {

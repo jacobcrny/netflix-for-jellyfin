@@ -31,7 +31,8 @@ public class PluginConfiguration : BasePluginConfiguration
     public bool EnableRecommendationCollections { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets how many of each user's most recently User-Watched items seed that user's Recommendation Playlists. Defaults to
+    /// Gets or sets the cap on distinct genres each user's Recommendation Playlists span: one playlist per genre,
+    /// represented by that genre's best-ranked Seed (ADR 0003). Defaults to
     /// <see cref="RecommendationSettings.DefaultSeedCount"/>; configurations predating this field keep the default.
     /// </summary>
     public int RecommendationSeedCount { get; set; } = RecommendationSettings.DefaultSeedCount;

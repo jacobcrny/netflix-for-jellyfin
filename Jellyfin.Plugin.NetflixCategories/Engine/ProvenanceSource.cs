@@ -37,15 +37,32 @@ public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Gu
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,
     /// or "Because You Watched {Seed name}" for a Seed, formatted by
-    /// <see cref="RecommendationCollectionName"/>.
+    /// <see cref="RecommendationCollectionName"/>. The registry records the
+    /// owning user's id, not their display name, so a Seed source always takes
+    /// the formatter's unprefixed fallback.
     /// </summary>
-    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
+    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationCollectionName(null, Name) : Name;
 
     /// <summary>
-    /// The single formatter for Recommendation Collection names: "Because You
-    /// Watched {Seed title}". <see cref="RecommendationPlanner"/> calls it when
-    /// it plans a Recommendation Collection; <see cref="CollectionName"/> calls
-    /// it when reproducing the name from a Seed source.
+    /// The single formatter for Recommendation Collection names: "{User} —
+    /// Because You Watched {Seed title}", the username joined by an em dash
+    /// (U+2014). <see cref="RecommendationPlanner"/> calls it when it plans a
+    /// Recommendation Collection; <see cref="CollectionName"/> calls it when
+    /// reproducing the name from a Seed source.
+    /// <para>
+    /// When the display name is null, empty, or whitespace-only the username
+    /// prefix is omitted and the name falls back to "Because You Watched
+    /// {Seed title}" — an attribution prefix without a name would be dangling,
+    /// and the plan still needs the Seed's title. This is also what
+    /// <see cref="CollectionName"/> produces for a Seed source: the registry
+    /// records the owning user's id, not their display name, so a name
+    /// reproduced from a registry entry always takes the unprefixed fallback.
+    /// </para>
     /// </summary>
-    public static string RecommendationCollectionName(string seedTitle) => $"Because You Watched {seedTitle}";
+    /// <param name="username">The user's display name, or null/whitespace when unknown — the prefix is then omitted.</param>
+    /// <param name="seedTitle">The Seed's display name.</param>
+    public static string RecommendationCollectionName(string? username, string seedTitle) =>
+        string.IsNullOrWhiteSpace(username)
+            ? $"Because You Watched {seedTitle}"
+            : $"{username.Trim()} \u2014 Because You Watched {seedTitle}";
 }

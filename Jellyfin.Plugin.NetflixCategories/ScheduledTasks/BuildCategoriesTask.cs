@@ -147,11 +147,18 @@ public class BuildCategoriesTask : IScheduledTask
         var userStates = WatchedPolicy.ComputePerUser(playback.Candidates, playback.EpisodeRollups, playback.RecordsByUser)
             .Where(state => activeUserIds.Contains(state.UserId))
             .ToList();
+        // The planner composes the plan names itself from a plain user-id →
+        // display-name map (issue #48): the task-side projection from the user
+        // manager is the only Jellyfin surface the name rule touches, keeping
+        // the planner free of Jellyfin types. Jellyfin 12.x carries no separate
+        // display name on the user entity — the name shown in visual login and
+        // UserDto.Name is the Username — so that is the display name here.
+        var userDisplayNames = users.ToDictionary(user => user.Id, user => user.Username);
         var playlistPlans = RecommendationPlanner.Plan(
             snapshots,
             userStates,
             new RecommendationSettings(recommendationsEnabled, configuration.RecommendationSeedCount, configuration.RecommendationLookbackDays),
-            configuration.MaxItemsPerCategory,
+            userDisplayNames,
             now,
             _logger);
         _logger.LogInformation("Planning {Count} Recommendation Playlists", playlistPlans.Count);
