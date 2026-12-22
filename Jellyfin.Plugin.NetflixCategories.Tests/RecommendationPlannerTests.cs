@@ -131,11 +131,11 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
-    public void Plan_SameTitleSeedsSeparatePlaylistsForDifferentUsers()
+    public void Plan_SameTitleSeedsSeparateCollectionsForDifferentUsers()
     {
-        // The same User-Watched title seeds each user's own playlist: same
-        // seed, same playlist name, but members drawn from each user's own
-        // unwatched pool.
+        // The same User-Watched title seeds each user's own Recommendation
+        // Collection: same seed, same collection name, but members drawn from
+        // each user's own unwatched pool.
         var userA = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var userB = Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb");
         var seed = Item(name: "Dark Matter", genres: ["Drama"], id: Guid.Parse("77777777-7777-7777-7777-777777777777"));
@@ -546,9 +546,9 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_DeduplicatesSeedsByNameKeepingTheBestRanked()
     {
-        // Two versions of the same title share one playlist name: the dedup
-        // keeps the best-ranked version — most Qualifying Results first, with
-        // recency only as the tie-break (case-insensitive).
+        // Two versions of the same title share one Recommendation Collection
+        // name: the dedup keeps the best-ranked version — most Qualifying
+        // Results first, with recency only as the tie-break (case-insensitive).
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var weakerNewer = Item(name: "Hamlet", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var strongerOlder = Item(name: "hamlet", genres: ["Drama", "Action"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -567,10 +567,10 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_DeduplicatesSeedsByCleanedNameKeepingTheMostRecent()
     {
-        // A raw and a cleaned variant of one title share one playlist name: the
-        // dedup key is the cleaned name, so the two never plan duplicate
-        // playlists. Both carry one Qualifying Result, so the recency
-        // tie-break decides the winner.
+        // A raw and a cleaned variant of one title share one Recommendation
+        // Collection name: the dedup key is the cleaned name, so the two never
+        // plan duplicate Collections. Both carry one Qualifying Result, so the
+        // recency tie-break decides the winner.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var rawVariant = Item(name: "Hamlet {tvdb-111}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var cleanVariant = Item(name: "Hamlet", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -589,7 +589,7 @@ public class RecommendationPlannerTests
     public void Plan_ProducesNoPlanForASeedWithoutQualifyingResults()
     {
         // A Recommendation Collection must be grounded in its Seed: pool items
-        // sharing neither a genre nor a person never make the playlist, even
+        // sharing neither a genre nor a person never make the Collection, even
         // with cap room left — and a Seed left with zero Qualifying Results is
         // never planned at all, so no empty member list can escape the planner.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -607,7 +607,8 @@ public class RecommendationPlannerTests
     {
         // More shared genres means a higher similarity score: the two-genre
         // candidate outranks the one-genre candidate, and the zero-overlap
-        // candidate is dropped — a playlist must be grounded in its Seed.
+        // candidate is dropped — a Recommendation Collection must be grounded
+        // in its Seed.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seed = Item(name: "Seed", genres: ["Action", "Sci-Fi"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var twoGenres = Item(name: "Two", genres: ["Action", "Sci-Fi", "Drama"]);
@@ -774,7 +775,7 @@ public class RecommendationPlannerTests
     public void Plan_StripsProviderIdSuffixesFromSeedAndCollectionNames()
     {
         // Jellyfin appends provider-metadata suffixes like "{tvdb-…}" to some
-        // item names; the Seed title and the playlist name present the clean
+        // item names; the Seed title and the Collection name present the clean
         // title.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seed = Item(name: "Title (2026) {tvdb-466439}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
@@ -829,7 +830,7 @@ public class RecommendationPlannerTests
     public void Plan_SkipsSeedsWhoseNameIsOnlyAProviderIdSuffix()
     {
         // A name that is nothing but the suffix cleans to empty, exactly like
-        // a nameless item: it cannot ground a playlist name.
+        // a nameless item: it cannot ground a Recommendation Collection name.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var suffixOnly = Item(name: "{tvdb-466439}", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var named = Item(name: "Named", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -890,8 +891,8 @@ public class RecommendationPlannerTests
     {
         // A name that is nothing but a provider-ID suffix cleans to empty —
         // a Nameless Item like the other two flavours: skipped on the input
-        // path, so no playlist is ever titled or membered by a bare
-        // metadata marker.
+        // path, so no Recommendation Collection is ever titled or membered by
+        // a bare metadata marker.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seed = Item(name: "Seed", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var nameless = Item(name: "{tmdb-123}", genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -938,9 +939,9 @@ public class RecommendationPlannerTests
     public void Plan_ProducesNoPlanForANamelessSeed()
     {
         // A Nameless Item User-Watched inside the lookback window cannot
-        // ground a playlist: no plan for it, while the healthy Seed beside
-        // it is still planned — the blank-name guard on Seed selection is
-        // reachable through the planner's public entry.
+        // ground a Recommendation Collection: no plan for it, while the
+        // healthy Seed beside it is still planned — the blank-name guard on
+        // Seed selection is reachable through the planner's public entry.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var namelessSeed = Item(name: null!, genres: ["Drama"], communityRating: 8.0f, id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var namedSeed = Item(name: "Named", genres: ["Comedy"], communityRating: 8.0f, id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -957,10 +958,11 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
-    public void Plan_AllowsAnItemToAppearInMultiplePlaylistsForTheSameUser()
+    public void Plan_AllowsAnItemToAppearInMultipleRecommendationCollectionsForTheSameUser()
     {
-        // Each playlist is planned independently: an item similar to several
-        // Seeds belongs to each of the user's Recommendation Collections.
+        // Each Recommendation Collection is planned independently: an item
+        // similar to several Seeds belongs to each of the user's Recommendation
+        // Collections.
         // The two Seeds sit in different Genre Groups (Drama and Comedy), so
         // both survive the walk; the shared item grounds both plans.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
