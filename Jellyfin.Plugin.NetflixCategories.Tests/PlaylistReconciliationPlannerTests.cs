@@ -18,9 +18,9 @@ public class PlaylistReconciliationPlannerTests
         Guid userId,
         Guid seedId,
         string seedTitle,
-        string? playlistName = null,
+        string? collectionName = null,
         Guid[]? memberIds = null) =>
-        new(userId, seedId, seedTitle, playlistName ?? $"Because You Watched {seedTitle}", memberIds ?? [Guid.NewGuid()]);
+        new(userId, seedId, seedTitle, collectionName ?? $"Because You Watched {seedTitle}", memberIds ?? [Guid.NewGuid()]);
 
     private static OwnedPlaylistSnapshot Owned(
         Guid playlistId,

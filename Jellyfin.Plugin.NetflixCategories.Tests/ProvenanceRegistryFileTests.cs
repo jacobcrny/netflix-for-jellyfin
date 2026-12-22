@@ -52,6 +52,30 @@ public class ProvenanceRegistryFileTests : IDisposable
     }
 
     [Fact]
+    public void SaveThenLoad_RoundTripsAUserOwnedSeedCollectionEntry()
+    {
+        // A Recommendation Collection (BoxSet) entry is registered under the
+        // BoxSet's id and carries the owning user's id — the household-visible
+        // artifact's registry entry (ticket #49). The user id must survive the
+        // round-trip: without it a user-owned entry would reload as a legacy
+        // household entry and the next run's migration would delete it.
+        var userId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        var collectionId = Guid.NewGuid();
+        var registry = SampleRegistry()
+            .With(collectionId, new ProvenanceSource(ProvenanceSourceKind.Seed, "Alice — Because You Watched Severance", seedId, userId));
+
+        ProvenanceRegistryFile.Save(FilePath(), registry);
+
+        var loaded = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(registry.Entries.Count, loaded.Entries.Count);
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Alice — Because You Watched Severance", seedId, userId),
+            loaded.Entries[collectionId]);
+    }
+
+    [Fact]
     public void SaveThenLoad_RoundTripsPlaylistEntriesWithUserIds()
     {
         // Recommendation Playlist entries are keyed on (user, seed) and carry
@@ -198,6 +222,57 @@ public class ProvenanceRegistryFileTests : IDisposable
         var registry = ProvenanceRegistryFile.Load(FilePath());
 
         Assert.Equal(new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", seedId), registry.Entries[collectionId]);
+    }
+
+    [Fact]
+    public void Load_LegacyCollectionEntryWithoutAUserIdLoadsTheEntryWithNullUserId()
+    {
+        // Backward compatibility: collection entries written before the userId
+        // field existed load unchanged — the field simply reads as null (the
+        // entry's legacy household semantics), and the entry stays valid.
+        Directory.CreateDirectory(_directory);
+        var collectionId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "collections": {
+                "{{collectionId}}": { "source": "Seed", "name": "Because You Watched Severance", "seedId": "{{seedId}}" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.Equal(
+            new ProvenanceSource(ProvenanceSourceKind.Seed, "Because You Watched Severance", seedId),
+            registry.Entries[collectionId]);
+        Assert.Null(registry.Entries[collectionId].UserId);
+    }
+
+    [Fact]
+    public void Load_SkipsCollectionEntriesWithAnUnparseableUserId()
+    {
+        // A collection entry carrying a userId that no longer parses is skipped
+        // rather than loaded with a null user: a null user would present the
+        // entry as legacy household-owned, and the migration would delete a
+        // live, user-owned Recommendation Collection. The rest of the file
+        // still loads — skipping is the non-destructive read.
+        Directory.CreateDirectory(_directory);
+        var collectionId = Guid.NewGuid();
+        var seedId = Guid.NewGuid();
+        File.WriteAllText(FilePath(), $$"""
+            {
+              "version": 1,
+              "collections": {
+                "{{collectionId}}": { "source": "Seed", "name": "Alice — Because You Watched Severance", "seedId": "{{seedId}}", "userId": "not-a-guid" }
+              }
+            }
+            """);
+
+        var registry = ProvenanceRegistryFile.Load(FilePath());
+
+        Assert.True(registry.IsEmpty);
     }
 
     [Fact]

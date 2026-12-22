@@ -8,29 +8,34 @@ public enum ProvenanceSourceKind
     /// <summary>The Managed Collection mirrors a configured Category.</summary>
     Category,
 
-    /// <summary>The artifact is grounded in a Seed: a legacy Recommendation
-    /// Collection, or — when the owning user's id is present — a Recommendation
+    /// <summary>The artifact is grounded in a Seed: a legacy household
+    /// Recommendation Collection (no owning user), a user-owned Recommendation
+    /// Collection (BoxSet), or — for playlist-era entries — a Recommendation
     /// Playlist.</summary>
     Seed,
 }
 
 /// <summary>
-/// The provenance of a plugin-owned artifact — a Managed Collection or a
-/// Recommendation Playlist: what it derives from, and for a playlist, the user
-/// who owns it. Recorded in the <see cref="ProvenanceRegistry"/>: collection
+/// The provenance of a plugin-owned artifact — a Managed Collection, a
+/// Recommendation Collection (BoxSet), or a playlist-era Recommendation
+/// Playlist: what it derives from, and for the user-scoped kinds, the user who
+/// owns it. Recorded in the <see cref="ProvenanceRegistry"/>: collection
 /// entries under the collection's id, playlist entries under their
 /// (user, seed) key.
 /// </summary>
 /// <param name="Kind">Whether the artifact mirrors a Category or a Seed.</param>
 /// <param name="Name">For a Category source, the Category's configured name; for a Seed source, the Seed's display name.</param>
 /// <param name="SeedId">For a Seed source, the id of the Seed item; null for a Category source.</param>
-/// <param name="UserId">The owning user's id; set exactly for a Recommendation Playlist entry, null for a Managed Collection.</param>
+/// <param name="UserId">The owning user's id: set for a user-owned Recommendation Collection entry and for a playlist-era Recommendation Playlist entry, null for a Category collection and a legacy household collection.</param>
 /// <param name="PlaylistId">For a Recommendation Playlist entry, the id of the Jellyfin playlist artifact the entry owns — the link reconciliation uses to match ownership against the playlists that exist. Null for Managed Collections (whose id is the <see cref="ProvenanceRegistry.Entries"/> key) and for playlist entries written before the field existed or carrying an unparseable hint; a Managed Collection source never carries one.</param>
 public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Guid? SeedId = null, Guid? UserId = null, Guid? PlaylistId = null)
 {
     /// <summary>
-    /// Whether this source identifies a Recommendation Playlist — a Seed source
-    /// with an owning user — rather than a Managed Collection.
+    /// Whether this source identifies a playlist-era Recommendation Playlist —
+    /// a Seed source with an owning user. A user-owned Recommendation
+    /// Collection entry (ticket #49) satisfies the same predicate; the
+    /// predicate is consulted only by <see cref="ProvenanceRegistry.WithPlaylist"/>'s
+    /// ownership guard, never to tell the two collection kinds apart.
     /// </summary>
     public bool IsPlaylist => Kind == ProvenanceSourceKind.Seed && UserId.HasValue;
 

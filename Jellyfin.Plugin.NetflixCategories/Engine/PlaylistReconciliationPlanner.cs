@@ -83,7 +83,7 @@ public static class PlaylistReconciliationPlanner
                 // member difference replaces both wholesale, and a snapshot
                 // whose members could not be determined counts as differing:
                 // hand-edits to owned playlists do not stick (ADR 0002).
-                var matchesPlan = existing.Name == playlistPlan.PlaylistName
+                var matchesPlan = existing.Name == playlistPlan.CollectionName
                     && existing.MemberIds is not null
                     && existing.MemberIds.SequenceEqual(playlistPlan.MemberIds);
                 actions.Add(new PlaylistReconciliationPlan(
@@ -91,7 +91,7 @@ public static class PlaylistReconciliationPlanner
                     playlistId,
                     playlistPlan.UserId,
                     playlistPlan.SeedId,
-                    playlistPlan.PlaylistName,
+                    playlistPlan.CollectionName,
                     playlistPlan.MemberIds,
                     source));
             }
@@ -144,7 +144,7 @@ public static class PlaylistReconciliationPlanner
             null,
             playlistPlan.UserId,
             playlistPlan.SeedId,
-            playlistPlan.PlaylistName,
+            playlistPlan.CollectionName,
             playlistPlan.MemberIds,
             new ProvenanceSource(ProvenanceSourceKind.Seed, playlistPlan.SeedTitle, playlistPlan.SeedId, playlistPlan.UserId));
 }

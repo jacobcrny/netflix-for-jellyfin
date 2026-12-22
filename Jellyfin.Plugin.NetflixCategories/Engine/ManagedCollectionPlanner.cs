@@ -150,8 +150,10 @@ public static class ManagedCollectionPlanner
         // Phase 2: registered Category Collections whose Category no longer exists
         // in configuration are Orphaned Collections. A Disabled Category still
         // exists, so its collection is never a cleanup candidate. Registered
-        // Seed-sourced collections are never planned here:
-        // PlanLegacyMigration plans their removal instead.
+        // Seed-sourced collections are never planned here: a user-less entry
+        // is a legacy household artifact PlanLegacyMigration removes, and a
+        // user-owned entry is a Recommendation Collection the recommendation
+        // writer reconciles (ticket #49) — neither is this planner's business.
         foreach (var (collectionId, source) in registry.Entries)
         {
             if (claimed.Contains(collectionId) || source.Kind != ProvenanceSourceKind.Category)
@@ -172,10 +174,12 @@ public static class ManagedCollectionPlanner
     /// Plans the legacy migration (ticket #40, ADR 0002): the Seed-sourced
     /// household Recommendation Collections the run deletes. The registry is
     /// the sole ownership proof — every <see cref="ProvenanceRegistry.Entries"/>
-    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source is a legacy
-    /// household Recommendation Collection (Recommendation Playlist entries
-    /// live in <see cref="ProvenanceRegistry.Playlists"/> and carry their
-    /// owner's id, so they are never migration targets), and unregistered
+    /// entry with a <see cref="ProvenanceSourceKind.Seed"/> source and NO owning
+    /// user's id is a legacy household Recommendation Collection (ticket #49:
+    /// an entry carrying a user's id is a user-owned Recommendation Collection —
+    /// a BoxSet this build owns — and is never a migration target; Recommendation
+    /// Playlist entries live in <see cref="ProvenanceRegistry.Playlists"/> and
+    /// are never migration targets either), and unregistered
     /// collections are hand-made: never targeted, whatever their name. An
     /// empty registry — which is also what a missing or corrupt state file
     /// loads as — plans zero deletions: a lost registry leaves old household
@@ -183,12 +187,12 @@ public static class ManagedCollectionPlanner
     /// by version and by the orphan-cleanup toggle, and is idempotent: once
     /// the deletions are applied, re-planning plans nothing.
     /// </summary>
-    /// <param name="registry">The provenance registry; only its collection entries are migration targets.</param>
-    /// <returns>One deletion per registered Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
+    /// <param name="registry">The provenance registry; only its user-less Seed-sourced collection entries are migration targets.</param>
+    /// <returns>One deletion per registered user-less Seed-sourced entry, ordered by collection id so repeated runs are stable.</returns>
     public static IReadOnlyList<LegacyCollectionDeletion> PlanLegacyMigration(ProvenanceRegistry registry)
     {
         return registry.Entries
-            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed)
+            .Where(entry => entry.Value.Kind == ProvenanceSourceKind.Seed && entry.Value.UserId is null)
             .OrderBy(entry => entry.Key)
             .Select(entry => new LegacyCollectionDeletion(entry.Key, entry.Value))
             .ToList();

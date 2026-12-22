@@ -36,8 +36,8 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// user-id order; members are ranked by score descending, then by name
 /// (case-insensitive), then by id; Seeds are ranked by Qualifying Result count
 /// descending, then by last-played recency descending, then by name, then by id.
-/// Seeds that ground no Qualifying Result are never planned — no empty playlist
-/// can escape the planner.
+/// Seeds that ground no Qualifying Result are never planned — no empty
+/// Recommendation Collection can escape the planner.
 /// </para>
 /// <para>
 /// Seed selection groups by Genre Group (ADR 0003): a Seed's Genre Group is the
@@ -98,7 +98,7 @@ public static class RecommendationPlanner
     /// <param name="userNames">User-id → display-name map the caller builds from the Jellyfin user manager; supplies the username prefix of each plan name. A user missing from the map — or carrying a null or whitespace-only name — gets the formatter's unprefixed fallback.</param>
     /// <param name="now">Current time: the reference for the lookback window.</param>
     /// <param name="logger">Optional logger: the run records the per-user rating-bar waiver at Information level when the valve fires for a user, and one Debug line carrying the Nameless Item skip count when the input guard drops items. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
-    /// <returns>One plan per Genre Group per user, users in user-id order and Seeds best-ranked first within each user, each with the playlist name and ranked member ids.</returns>
+    /// <returns>One plan per Genre Group per user, users in user-id order and Seeds best-ranked first within each user, each with the Recommendation Collection name and ranked member ids.</returns>
     public static IReadOnlyList<RecommendationCollectionPlan> Plan(
         IEnumerable<ItemSnapshot> items,
         IReadOnlyCollection<UserWatchedState> userStates,
@@ -109,15 +109,15 @@ public static class RecommendationPlanner
     {
         if (!settings.Enabled)
         {
-            // Feature off: plan nothing. Existing Recommendation Playlists are
-            // left untouched — their removal is a separate concern.
+            // Feature off: plan nothing. Existing Recommendation Collections
+            // are left untouched — their removal is a separate concern.
             return [];
         }
 
         // Materialize once: every user's sweep below reads this list, never the
         // lazy input. Names are stripped of trailing provider-ID metadata
         // suffixes ("{tvdb-…}", "{tmdb-…}", "{imdb-…}") in this input pass, so
-        // Seed dedup, playlist names, and member tie-breaks all see one clean
+        // Seed dedup, collection names, and member tie-breaks all see one clean
         // name per title. The post-clean IsNullOrWhiteSpace filter is the
         // Nameless Item guard: null, whitespace-only, and suffix-only names
         // are all dropped here, so a Nameless Item can never be a Seed, a
@@ -130,7 +130,7 @@ public static class RecommendationPlanner
         if (skippedNamelessItems > 0)
         {
             logger?.LogDebug(
-                "Skipped {SkippedNamelessItems} Nameless Item(s) with no usable name: a Nameless Item can never be a Seed or a member of a Recommendation Playlist.",
+                "Skipped {SkippedNamelessItems} Nameless Item(s) with no usable name: a Nameless Item can never be a Seed or a member of a Recommendation Collection.",
                 skippedNamelessItems);
         }
 
@@ -149,7 +149,7 @@ public static class RecommendationPlanner
     /// Plans every Recommendation Collection for one user: decides the rating bar
     /// against the user's unwatched pool alone, selects that user's Genre Group
     /// representatives from that user's User-Watched state, and builds one plan
-    /// per representative with the playlist name and the Seed's ranked member ids.
+    /// per representative with the Recommendation Collection name and the Seed's ranked member ids.
     /// </summary>
     private static List<RecommendationCollectionPlan> PlanForUser(
         UserWatchedState state,
@@ -253,11 +253,11 @@ public static class RecommendationPlanner
     /// <paramref name="context"/> waives it) — descending, with last-played
     /// recency, name (case-insensitive), and id as deterministic tie-breaks.
     /// Seeds are also deduplicated by name (case-insensitive), keeping the
-    /// best-ranked version: the playlist name is derived from the Seed's name,
-    /// so two Seeds sharing a name would otherwise plan the same playlist
-    /// twice. A Seed that grounds no Qualifying Result is dropped — a
+    /// best-ranked version: the collection name is derived from the Seed's name,
+    /// so two Seeds sharing a name would otherwise plan the same Recommendation
+    /// Collection twice. A Seed that grounds no Qualifying Result is dropped — a
     /// Recommendation Collection must be grounded in its Seed, so an ungrounded
-    /// Seed would plan an empty playlist.
+    /// Seed would plan an empty collection.
     /// </summary>
     private static List<(ItemSnapshot Seed, List<ScoredCandidate> QualifyingResults)> SelectSeeds(
         UserPlanningContext context,
@@ -331,7 +331,7 @@ public static class RecommendationPlanner
 
     /// <summary>
     /// Orders a Seed's scored Qualifying Results into the Recommendation
-    /// Playlist's members, capped at <see cref="RecommendationMemberCap"/>:
+    /// Collection's members, capped at <see cref="RecommendationMemberCap"/>:
     /// score descending, then name (case-insensitive), then id. The scoring and
     /// the rating-bar filter happened once per Seed in <see cref="QualifyingResults"/>.
     /// </summary>

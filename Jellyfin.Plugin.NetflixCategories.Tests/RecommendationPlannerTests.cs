@@ -69,7 +69,7 @@ public class RecommendationPlannerTests
         Assert.Equal(userId, plan.UserId);
         Assert.Equal(seed.Id, plan.SeedId);
         Assert.Equal("Dark Matter", plan.SeedTitle);
-        Assert.Equal("Because You Watched Dark Matter", plan.PlaylistName);
+        Assert.Equal("Because You Watched Dark Matter", plan.CollectionName);
         Assert.Equal([match.Id], plan.MemberIds);
     }
 
@@ -154,7 +154,7 @@ public class RecommendationPlannerTests
         Assert.All(plans, plan =>
         {
             Assert.Equal(seed.Id, plan.SeedId);
-            Assert.Equal("Because You Watched Dark Matter", plan.PlaylistName);
+            Assert.Equal("Because You Watched Dark Matter", plan.CollectionName);
         });
         Assert.Equal([matchA.Id], plans.Where(plan => plan.UserId == userA).Single().MemberIds);
         Assert.Equal([matchB.Id], plans.Where(plan => plan.UserId == userB).Single().MemberIds);
@@ -561,7 +561,7 @@ public class RecommendationPlannerTests
         var plan = Assert.Single(plans);
         Assert.Equal(strongerOlder.Id, plan.SeedId);
         Assert.Equal("hamlet", plan.SeedTitle);
-        Assert.Equal("Because You Watched hamlet", plan.PlaylistName);
+        Assert.Equal("Because You Watched hamlet", plan.CollectionName);
     }
 
     [Fact]
@@ -582,7 +582,7 @@ public class RecommendationPlannerTests
         var plan = Assert.Single(plans);
         Assert.Equal(cleanVariant.Id, plan.SeedId);
         Assert.Equal("Hamlet", plan.SeedTitle);
-        Assert.Equal("Because You Watched Hamlet", plan.PlaylistName);
+        Assert.Equal("Because You Watched Hamlet", plan.CollectionName);
     }
 
     [Fact]
@@ -732,7 +732,7 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal("Dark Matter", plan.SeedTitle);
-        Assert.Equal("Alice \u2014 Because You Watched Dark Matter", plan.PlaylistName);
+        Assert.Equal("Alice \u2014 Because You Watched Dark Matter", plan.CollectionName);
     }
 
     [Fact]
@@ -752,7 +752,7 @@ public class RecommendationPlannerTests
         var plans = Plan([seed, match], states, userNames: userNames);
 
         Assert.Equal(2, plans.Count);
-        Assert.All(plans, plan => Assert.Equal("Because You Watched Dark Matter", plan.PlaylistName));
+        Assert.All(plans, plan => Assert.Equal("Because You Watched Dark Matter", plan.CollectionName));
     }
 
     [Fact]
@@ -771,7 +771,7 @@ public class RecommendationPlannerTests
     }
 
     [Fact]
-    public void Plan_StripsProviderIdSuffixesFromSeedAndPlaylistNames()
+    public void Plan_StripsProviderIdSuffixesFromSeedAndCollectionNames()
     {
         // Jellyfin appends provider-metadata suffixes like "{tvdb-…}" to some
         // item names; the Seed title and the playlist name present the clean
@@ -785,7 +785,7 @@ public class RecommendationPlannerTests
 
         var plan = Assert.Single(plans);
         Assert.Equal("Title (2026)", plan.SeedTitle);
-        Assert.Equal("Because You Watched Title (2026)", plan.PlaylistName);
+        Assert.Equal("Because You Watched Title (2026)", plan.CollectionName);
     }
 
     [Fact]
@@ -802,7 +802,7 @@ public class RecommendationPlannerTests
         var plans = Plan([imdbSeed, dramaMatch, tmdbSeed, comedyMatch], states);
 
         Assert.Equal(["Arrival", "Shadow"], plans.Select(plan => plan.SeedTitle));
-        Assert.Equal(["Because You Watched Arrival", "Because You Watched Shadow"], plans.Select(plan => plan.PlaylistName));
+        Assert.Equal(["Because You Watched Arrival", "Because You Watched Shadow"], plans.Select(plan => plan.CollectionName));
     }
 
     [Fact]
@@ -993,7 +993,7 @@ public class RecommendationPlannerTests
 
         // Compare content, not record identity: MemberIds are fresh lists each run.
         static IEnumerable<string> Shape(IReadOnlyList<RecommendationCollectionPlan> plans) =>
-            plans.Select(plan => $"{plan.UserId}|{plan.SeedId}|{plan.SeedTitle}|{plan.PlaylistName}|{string.Join(",", plan.MemberIds)}");
+            plans.Select(plan => $"{plan.UserId}|{plan.SeedId}|{plan.SeedTitle}|{plan.CollectionName}|{string.Join(",", plan.MemberIds)}");
 
         Assert.Equal(Shape(first), Shape(second));
     }

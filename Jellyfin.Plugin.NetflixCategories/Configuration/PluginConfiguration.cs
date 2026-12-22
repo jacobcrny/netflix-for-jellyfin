@@ -25,13 +25,15 @@ public class PluginConfiguration : BasePluginConfiguration
     public CategoryDefinition[] Categories { get; set; } = CategoryDefinition.GetDefaults();
 
     /// <summary>
-    /// Gets or sets a value indicating whether private per-user "Because You Watched" Recommendation Playlists are built. Defaults to
+    /// Gets or sets a value indicating whether per-user "Because You Watched" Recommendation Collections —
+    /// household-visible BoxSets — are built. Defaults to
     /// <see langword="true"/>; configurations predating this field keep the feature on.
     /// </summary>
     public bool EnableRecommendationCollections { get; set; } = true;
 
     /// <summary>
-    /// Gets or sets the cap on distinct genres each user's Recommendation Playlists span: one playlist per genre,
+    /// Gets or sets the cap on distinct genres each user's Recommendation Collections span: one
+    /// Recommendation Collection per genre,
     /// represented by that genre's best-ranked Seed (ADR 0003). Defaults to
     /// <see cref="RecommendationSettings.DefaultSeedCount"/>; configurations predating this field keep the default.
     /// </summary>
@@ -39,7 +41,7 @@ public class PluginConfiguration : BasePluginConfiguration
 
     /// <summary>
     /// Gets or sets the size of the Seed lookback window, in days: only items a user has User-Watched within the window can seed
-    /// that user's Recommendation Playlists. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
+    /// that user's Recommendation Collections. Defaults to <see cref="RecommendationSettings.DefaultLookbackDays"/>; configurations
     /// predating this field keep the default.
     /// </summary>
     public int RecommendationLookbackDays { get; set; } = RecommendationSettings.DefaultLookbackDays;
