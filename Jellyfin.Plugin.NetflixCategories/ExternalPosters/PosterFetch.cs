@@ -43,9 +43,11 @@ internal static class PosterFetch
     /// <param name="cancellationToken">Run cancellation token; only genuine caller cancellation propagates.</param>
     /// <param name="onUnsuccessful">
     /// Optional hook invoked with the HTTP status code of every non-success
-    /// response before the retry decision, so a client can log a sanitized
-    /// diagnostic (e.g. an auth rejection) without the middle knowing any
-    /// provider's vocabulary.
+    /// response before the retry decision. It earns its place because this
+    /// middle never logs the URL — it embeds the API key — yet a client must
+    /// still surface sanitized diagnostics: FanartPosterClient (the sole
+    /// caller) reports 401/403 auth rejections as a key-free warning through
+    /// it, without this middle knowing any provider's vocabulary.
     /// </param>
     /// <returns>The response bytes, or null when the request failed or the body was refused.</returns>
     internal static async Task<byte[]?> FetchAsync(string url, CancellationToken cancellationToken, Action<int>? onUnsuccessful = null)

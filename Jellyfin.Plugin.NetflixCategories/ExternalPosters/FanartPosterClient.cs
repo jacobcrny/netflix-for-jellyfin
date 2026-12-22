@@ -109,12 +109,12 @@ internal static class FanartPosterClient
 
         try
         {
-            if (!TryMapProvider(tvdbProviderId, imdbProviderId, out var endpoint, out var posterProperty))
+            if (TryMapProvider(tvdbProviderId, imdbProviderId) is not { } mapping)
             {
                 return null;
             }
 
-            var url = $"{ApiBaseUrl}/{endpoint}?api_key={apiKey}";
+            var url = $"{ApiBaseUrl}/{mapping.Endpoint}?api_key={apiKey}";
             var body = await PosterFetch.FetchAsync(url, cancellationToken, LogRejection).ConfigureAwait(false);
             if (body is null)
             {
@@ -122,7 +122,7 @@ internal static class FanartPosterClient
             }
 
             using var document = JsonDocument.Parse(body);
-            if (!document.RootElement.TryGetProperty(posterProperty, out var posters) || posters.ValueKind != JsonValueKind.Array)
+            if (!document.RootElement.TryGetProperty(mapping.PosterProperty, out var posters) || posters.ValueKind != JsonValueKind.Array)
             {
                 return null;
             }
@@ -168,30 +168,26 @@ internal static class FanartPosterClient
 
     /// <summary>
     /// Maps the Seed's provider ids to the Fanart v3 endpoint and the
-    /// response property carrying its posters: a Tvdb id to the TV endpoint,
-    /// else an Imdb id to the movies endpoint.
+    /// response property carrying its posters — two real cases: a Tvdb id to
+    /// the TV endpoint's <c>tvposter</c>, else an Imdb id to the movies
+    /// endpoint's <c>movieposter</c>. Returns null when neither id is present:
+    /// a TMDB id is not a Fanart lookup key, and Fanart v3 has no fuzzy name
+    /// search — the source is then skipped.
     /// </summary>
-    private static bool TryMapProvider(string? tvdbProviderId, string? imdbProviderId, out string endpoint, out string posterProperty)
+    private static (string Endpoint, string PosterProperty)? TryMapProvider(string? tvdbProviderId, string? imdbProviderId)
     {
-        endpoint = string.Empty;
-        posterProperty = string.Empty;
-
         if (!string.IsNullOrWhiteSpace(tvdbProviderId))
         {
-            endpoint = $"tv/{Uri.EscapeDataString(tvdbProviderId)}";
-            posterProperty = "tvposter";
-            return true;
+            return ($"tv/{Uri.EscapeDataString(tvdbProviderId)}", "tvposter");
         }
 
         if (!string.IsNullOrWhiteSpace(imdbProviderId))
         {
-            endpoint = $"movies/{Uri.EscapeDataString(imdbProviderId)}";
-            posterProperty = "movieposter";
-            return true;
+            return ($"movies/{Uri.EscapeDataString(imdbProviderId)}", "movieposter");
         }
 
         // A TMDB id is not a Fanart lookup key, and Fanart v3 has no fuzzy
         // name search: without a Tvdb or IMDb id the source is skipped.
-        return false;
+        return null;
     }
 }
