@@ -135,7 +135,7 @@ public class BuildCategoriesTask : IScheduledTask
 
         var recommendationsEnabled = configuration.EnableRecommendationCollections;
 
-        // Per-user Recommendation Playlist planning (ticket #39): the per-user
+        // Per-user Recommendation Collection planning (ticket #39): the per-user
         // User-Watched state is computed from every user's records, then filtered
         // to active (non-disabled) users — playlists are private to their owner,
         // and disabled users receive none. The RecommendationPlanner returns an
@@ -637,7 +637,7 @@ public class BuildCategoriesTask : IScheduledTask
     /// </summary>
     private List<OwnedPlaylistSnapshot> EnumerateOwnedPlaylistSnapshots(
         ProvenanceRegistry registry,
-        IReadOnlyList<RecommendationPlaylistPlan> playlistPlans,
+        IReadOnlyList<RecommendationCollectionPlan> playlistPlans,
         IReadOnlyList<User> users)
     {
         var relevantUserIds = playlistPlans

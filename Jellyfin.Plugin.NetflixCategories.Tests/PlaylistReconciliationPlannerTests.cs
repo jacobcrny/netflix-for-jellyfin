@@ -14,7 +14,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Tests;
 /// </summary>
 public class PlaylistReconciliationPlannerTests
 {
-    private static RecommendationPlaylistPlan PlaylistPlan(
+    private static RecommendationCollectionPlan CollectionPlan(
         Guid userId,
         Guid seedId,
         string seedTitle,
@@ -46,7 +46,7 @@ public class PlaylistReconciliationPlannerTests
         // playlist is never adopted or touched.
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
-        var plan = PlaylistPlan(userId, seedId, "Severance");
+        var plan = CollectionPlan(userId, seedId, "Severance");
 
         var actions = PlaylistReconciliationPlanner.Plan(ProvenanceRegistry.Empty, [plan], []);
 
@@ -75,7 +75,7 @@ public class PlaylistReconciliationPlannerTests
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid(), Guid.NewGuid() };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: members);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Because You Watched Severance", members, userId, seedId);
 
@@ -101,7 +101,7 @@ public class PlaylistReconciliationPlannerTests
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: members);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Severance (hand-edited)", members, userId, seedId);
 
@@ -124,7 +124,7 @@ public class PlaylistReconciliationPlannerTests
         var playlistId = Guid.NewGuid();
         var planMembers = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() };
         var reordered = new[] { planMembers[2], planMembers[0], planMembers[1] };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: planMembers);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: planMembers);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Because You Watched Severance", reordered, userId, seedId);
 
@@ -146,7 +146,7 @@ public class PlaylistReconciliationPlannerTests
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: members);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Because You Watched Severance", null, userId, seedId);
 
@@ -231,7 +231,7 @@ public class PlaylistReconciliationPlannerTests
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: members);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
 
         var action = Assert.Single(PlaylistReconciliationPlanner.Plan(registry, [plan], []));
@@ -255,7 +255,7 @@ public class PlaylistReconciliationPlannerTests
         // artifact id — the stale entry heals itself.
         var userId = Guid.NewGuid();
         var seedId = Guid.NewGuid();
-        var plan = PlaylistPlan(userId, seedId, "Severance");
+        var plan = CollectionPlan(userId, seedId, "Severance");
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", null);
 
         var action = Assert.Single(PlaylistReconciliationPlanner.Plan(registry, [plan], []));
@@ -279,7 +279,7 @@ public class PlaylistReconciliationPlannerTests
         var playlistId = Guid.NewGuid();
         var handmadeId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var plan = PlaylistPlan(userId, seedId, "Severance", memberIds: members);
+        var plan = CollectionPlan(userId, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(userId, seedId, "Severance", playlistId);
         var registered = Owned(playlistId, "Because You Watched Severance", members, userId, seedId);
         var handmade = Owned(handmadeId, "Because You Watched Severance", members, userId, seedId);
@@ -305,8 +305,8 @@ public class PlaylistReconciliationPlannerTests
         var seedId = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var alicePlan = PlaylistPlan(alice, seedId, "Severance", memberIds: members);
-        var bobPlan = PlaylistPlan(bob, seedId, "Severance", memberIds: members);
+        var alicePlan = CollectionPlan(alice, seedId, "Severance", memberIds: members);
+        var bobPlan = CollectionPlan(bob, seedId, "Severance", memberIds: members);
         var registry = RegistryWithPlaylist(alice, seedId, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Because You Watched Severance", members, alice, seedId);
 
@@ -332,8 +332,8 @@ public class PlaylistReconciliationPlannerTests
         var firstSeed = Guid.NewGuid();
         var secondSeed = Guid.NewGuid();
         var playlistId = Guid.NewGuid();
-        var firstPlan = PlaylistPlan(userId, firstSeed, "Severance", memberIds: [Guid.NewGuid()]);
-        var secondPlan = PlaylistPlan(userId, secondSeed, "Silo");
+        var firstPlan = CollectionPlan(userId, firstSeed, "Severance", memberIds: [Guid.NewGuid()]);
+        var secondPlan = CollectionPlan(userId, secondSeed, "Silo");
         var registry = RegistryWithPlaylist(userId, firstSeed, "Severance", playlistId);
         var snapshot = Owned(playlistId, "Because You Watched Severance", [Guid.NewGuid(), Guid.NewGuid()], userId, firstSeed);
 
@@ -357,8 +357,8 @@ public class PlaylistReconciliationPlannerTests
         // actions in the same order — whatever order the snapshot arrives in.
         var userId = Guid.NewGuid();
         var members = new[] { Guid.NewGuid() };
-        var severancePlan = PlaylistPlan(userId, Guid.NewGuid(), "Severance", memberIds: members);
-        var siloPlan = PlaylistPlan(userId, Guid.NewGuid(), "Silo", memberIds: members);
+        var severancePlan = CollectionPlan(userId, Guid.NewGuid(), "Severance", memberIds: members);
+        var siloPlan = CollectionPlan(userId, Guid.NewGuid(), "Silo", memberIds: members);
         var falloutSeed = Guid.NewGuid();
         var registry = ProvenanceRegistry.Empty
             .WithPlaylist(new PlaylistKey(userId, severancePlan.SeedId), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severancePlan.SeedId, userId, Guid.NewGuid()))
@@ -407,7 +407,7 @@ public class PlaylistReconciliationPlannerTests
         // so repeated runs are stable.
         var users = new[] { Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid() }.OrderBy(user => user).ToArray();
         var (siloSeed, severanceSeed, falloutSeed) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
-        var plan = PlaylistPlan(users[0], Guid.NewGuid(), "Severance");
+        var plan = CollectionPlan(users[0], Guid.NewGuid(), "Severance");
         var registry = ProvenanceRegistry.Empty
             .WithPlaylist(new PlaylistKey(users[2], siloSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Silo", siloSeed, users[2]))
             .WithPlaylist(new PlaylistKey(users[0], severanceSeed), new ProvenanceSource(ProvenanceSourceKind.Seed, "Severance", severanceSeed, users[0], Guid.NewGuid()))

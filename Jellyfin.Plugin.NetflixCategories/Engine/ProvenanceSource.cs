@@ -37,15 +37,15 @@ public sealed record ProvenanceSource(ProvenanceSourceKind Kind, string Name, Gu
     /// <summary>
     /// The canonical collection name for this source: the Category name verbatim,
     /// or "Because You Watched {Seed name}" for a Seed, formatted by
-    /// <see cref="RecommendationPlaylistName"/>.
+    /// <see cref="RecommendationCollectionName"/>.
     /// </summary>
-    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationPlaylistName(Name) : Name;
+    public string CollectionName => Kind == ProvenanceSourceKind.Seed ? RecommendationCollectionName(Name) : Name;
 
     /// <summary>
-    /// The single formatter for Recommendation Playlist names: "Because You
+    /// The single formatter for Recommendation Collection names: "Because You
     /// Watched {Seed title}". <see cref="RecommendationPlanner"/> calls it when
-    /// it plans a Recommendation Playlist; <see cref="CollectionName"/> calls
+    /// it plans a Recommendation Collection; <see cref="CollectionName"/> calls
     /// it when reproducing the name from a Seed source.
     /// </summary>
-    public static string RecommendationPlaylistName(string seedTitle) => $"Because You Watched {seedTitle}";
+    public static string RecommendationCollectionName(string seedTitle) => $"Because You Watched {seedTitle}";
 }

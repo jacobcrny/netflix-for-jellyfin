@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.NetflixCategories.Engine;
 
 /// <summary>
-/// Pure planner for per-user Recommendation Playlists ("Because You Watched {Title}").
+/// Pure planner for per-user Recommendation Collections ("Because You Watched {Title}").
 /// For each user: the unwatched pool is the items that user has not User-Watched;
 /// Seeds are that user's recently User-Watched items within the lookback window,
 /// ranked by the Qualifying Results they ground (pool items with a positive
@@ -18,7 +18,7 @@ namespace Jellyfin.Plugin.NetflixCategories.Engine;
 /// <c>3 points per shared genre + 2 points per shared person</c>, matched
 /// case-insensitively. Genres weigh more because they are the curated, reliable
 /// signal; cast/crew overlap is a strong but sparser booster. Candidates scoring
-/// zero are dropped: a Recommendation Playlist must be grounded in its Seed,
+/// zero are dropped: a Recommendation Collection must be grounded in its Seed,
 /// not filled with arbitrary unwatched items.
 /// </para>
 /// <para>
@@ -72,7 +72,7 @@ public static class RecommendationPlanner
     private readonly record struct ScoredCandidate(ItemSnapshot Item, int Score);
 
     /// <summary>
-    /// Plans the Recommendation Playlists for a run, per user.
+    /// Plans the Recommendation Collections for a run, per user.
     /// </summary>
     /// <param name="items">The candidate item snapshots (the whole library view the adapter gathered).</param>
     /// <param name="userStates">Per-user User-Watched state from the <see cref="WatchedPolicy.ComputePerUser"/>; users without a state get no plans.</param>
@@ -81,7 +81,7 @@ public static class RecommendationPlanner
     /// <param name="now">Current time: the reference for the lookback window.</param>
     /// <param name="logger">Optional logger: the run records the per-user rating-bar waiver at Information level when the valve fires for a user, and one Debug line carrying the Nameless Item skip count when the input guard drops items. Microsoft.Extensions.Logging only — the planner stays free of Jellyfin types.</param>
     /// <returns>One plan per Seed per user, users in user-id order and Seeds best-ranked first within each user, each with the playlist name and ranked member ids.</returns>
-    public static IReadOnlyList<RecommendationPlaylistPlan> Plan(
+    public static IReadOnlyList<RecommendationCollectionPlan> Plan(
         IEnumerable<ItemSnapshot> items,
         IReadOnlyCollection<UserWatchedState> userStates,
         RecommendationSettings settings,
@@ -120,7 +120,7 @@ public static class RecommendationPlanner
 
         // Users are processed in user-id order so repeated runs are stable,
         // whatever order the states arrive in.
-        var plans = new List<RecommendationPlaylistPlan>();
+        var plans = new List<RecommendationCollectionPlan>();
         foreach (var state in userStates.OrderBy(state => state.UserId))
         {
             plans.AddRange(PlanForUser(state, snapshot, settings, cap, now, logger));
@@ -130,12 +130,12 @@ public static class RecommendationPlanner
     }
 
     /// <summary>
-    /// Plans every Recommendation Playlist for one user: decides the rating bar
+    /// Plans every Recommendation Collection for one user: decides the rating bar
     /// against the user's unwatched pool alone, selects that user's Seeds from
     /// that user's User-Watched state, and builds one plan per Seed with the
     /// playlist name and the Seed's ranked member ids.
     /// </summary>
-    private static List<RecommendationPlaylistPlan> PlanForUser(
+    private static List<RecommendationCollectionPlan> PlanForUser(
         UserWatchedState state,
         List<ItemSnapshot> items,
         RecommendationSettings settings,
@@ -172,11 +172,11 @@ public static class RecommendationPlanner
         var seeds = SelectSeeds(context, settings, now);
 
         return seeds
-            .Select(seed => new RecommendationPlaylistPlan(
+            .Select(seed => new RecommendationCollectionPlan(
                 state.UserId,
                 seed.Seed.Id,
                 seed.Seed.Name,
-                ProvenanceSource.RecommendationPlaylistName(seed.Seed.Name),
+                ProvenanceSource.RecommendationCollectionName(seed.Seed.Name),
                 RankMembers(seed.QualifyingResults, cap).Select(item => item.Id).ToList()))
             .ToList();
     }
@@ -234,7 +234,7 @@ public static class RecommendationPlanner
     /// keeping the best-ranked version: the playlist name is derived from the
     /// Seed's name, so two Seeds sharing a name would otherwise plan the same
     /// playlist twice. A Seed that grounds no Qualifying Result is dropped — a
-    /// Recommendation Playlist must be grounded in its Seed, so an ungrounded
+    /// Recommendation Collection must be grounded in its Seed, so an ungrounded
     /// Seed would plan an empty playlist.
     /// </summary>
     private static List<(ItemSnapshot Seed, List<ScoredCandidate> QualifyingResults)> SelectSeeds(

@@ -47,7 +47,7 @@ public static class PlaylistReconciliationPlanner
     /// <returns>One action per plan entry and per owned/registered playlist: planned actions in plan order, then aged-out Deletes in (user, seed) key order.</returns>
     public static IReadOnlyList<PlaylistReconciliationPlan> Plan(
         ProvenanceRegistry registry,
-        IReadOnlyList<RecommendationPlaylistPlan> playlistPlans,
+        IReadOnlyList<RecommendationCollectionPlan> playlistPlans,
         IReadOnlyCollection<OwnedPlaylistSnapshot> ownedPlaylists)
     {
         var actions = new List<PlaylistReconciliationPlan>();
@@ -138,7 +138,7 @@ public static class PlaylistReconciliationPlanner
     /// with a null artifact id, which the adapter stamps into the registry
     /// once the playlist exists.
     /// </summary>
-    private static PlaylistReconciliationPlan PlanCreate(RecommendationPlaylistPlan playlistPlan) =>
+    private static PlaylistReconciliationPlan PlanCreate(RecommendationCollectionPlan playlistPlan) =>
         new(
             PlaylistReconciliationOutcome.Create,
             null,

@@ -4,9 +4,9 @@ using Microsoft.Extensions.Logging;
 namespace Jellyfin.Plugin.NetflixCategories.Tests;
 
 /// <summary>
-/// External-behaviour tests for the per-user Recommendation Playlist planner:
+/// External-behaviour tests for the per-user Recommendation Collection planner:
 /// item snapshots + per-user <see cref="UserWatchedState"/> + settings in,
-/// <see cref="RecommendationPlaylistPlan"/>s out. Covers per-user pools and
+/// <see cref="RecommendationCollectionPlan"/>s out. Covers per-user pools and
 /// rating-bar waivers, Seed selection and ranking, name dedup, deterministic
 /// ordering, provider-ID suffix stripping, Nameless Item skipping, and the
 /// global toggle. No Jellyfin types or mocks are involved.
@@ -45,7 +45,7 @@ public class RecommendationPlannerTests
         int seedCount = 5,
         int lookbackDays = 30) => new(enabled, seedCount, lookbackDays);
 
-    private static IReadOnlyList<RecommendationPlaylistPlan> Plan(
+    private static IReadOnlyList<RecommendationCollectionPlan> Plan(
         IEnumerable<ItemSnapshot> items,
         IReadOnlyCollection<UserWatchedState> userStates,
         RecommendationSettings? settings = null,
@@ -384,7 +384,7 @@ public class RecommendationPlannerTests
     {
         // More User-Watched items and a higher requested count than the shared
         // cap: a run plans exactly ConfigurationDefaults.MaxSeedCount
-        // Recommendation Playlists per user — the same cap the settings page
+        // Recommendation Collections per user — the same cap the settings page
         // reflects for its seeds input. Every title carries one Qualifying
         // Result, so the count ties and recency decides the order the cap cuts.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
@@ -431,7 +431,7 @@ public class RecommendationPlannerTests
     public void Plan_SkipsUserWatchedItemsWithoutALastPlayedTimestamp()
     {
         // A User-Watched item with no last-played timestamp for the user cannot
-        // be recency-ranked, so it never grounds a Recommendation Playlist.
+        // be recency-ranked, so it never grounds a Recommendation Collection.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var playedNoDate = Item(name: "Played No Date", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var dated = Item(name: "Dated", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -503,7 +503,7 @@ public class RecommendationPlannerTests
     [Fact]
     public void Plan_ProducesNoPlanForASeedWithoutQualifyingResults()
     {
-        // A Recommendation Playlist must be grounded in its Seed: pool items
+        // A Recommendation Collection must be grounded in its Seed: pool items
         // sharing neither a genre nor a person never make the playlist, even
         // with cap room left — and a Seed left with zero Qualifying Results is
         // never planned at all, so no empty member list can escape the planner.
@@ -869,7 +869,7 @@ public class RecommendationPlannerTests
     public void Plan_AllowsAnItemToAppearInMultiplePlaylistsForTheSameUser()
     {
         // Each playlist is planned independently: an item similar to several
-        // Seeds belongs to each of the user's Recommendation Playlists.
+        // Seeds belongs to each of the user's Recommendation Collections.
         var userId = Guid.Parse("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa");
         var seedA = Item(name: "Seed A", genres: ["Drama"], id: Guid.Parse("11111111-1111-1111-1111-111111111111"));
         var seedB = Item(name: "Seed B", genres: ["Drama"], id: Guid.Parse("22222222-2222-2222-2222-222222222222"));
@@ -899,7 +899,7 @@ public class RecommendationPlannerTests
         var second = Plan(items, states);
 
         // Compare content, not record identity: MemberIds are fresh lists each run.
-        static IEnumerable<string> Shape(IReadOnlyList<RecommendationPlaylistPlan> plans) =>
+        static IEnumerable<string> Shape(IReadOnlyList<RecommendationCollectionPlan> plans) =>
             plans.Select(plan => $"{plan.UserId}|{plan.SeedId}|{plan.SeedTitle}|{plan.PlaylistName}|{string.Join(",", plan.MemberIds)}");
 
         Assert.Equal(Shape(first), Shape(second));
